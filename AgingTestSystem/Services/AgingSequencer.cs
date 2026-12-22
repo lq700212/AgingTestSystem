@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using AgingTestSystem.Models;
 
 namespace AgingTestSystem.Services
@@ -430,6 +431,269 @@ namespace AgingTestSystem.Services
         public static bool ShouldKeepFanRunning(bool anyTesting, bool anyAlarm)
         {
             return anyTesting || anyAlarm;
+        }
+
+        // =====================================================================
+        // 勾选联动（客户 2026-12 需求：勾选工位即自动开真空+电源）
+        // =====================================================================
+
+        /// <summary>
+        /// 勾选联动的判定结果（纯函数输出，供界面按台反馈"做了什么 / 为什么没做"）。
+        /// <para>为什么要区分"跳过"的原因：联动不生效时操作员最容易误判成软件坏了。
+        /// 同一个"没反应"背后有两种完全不同的原因——台在烧屏（保护性跳过，安全）
+        /// 与联动开关被关掉（配置性跳过，人为），提示文案必须分别说清，
+        /// 否则客户会当成 bug 报上来。</para>
+        /// </summary>
+        public enum SelectionPowerDecision
+        {
+            /// <summary>执行联动输出（勾选=开真空+上电，取消=关真空+下电）</summary>
+            Apply = 0,
+            /// <summary>联动开关关闭：勾选只作批量选择用，本次不动硬件</summary>
+            SkipDisabled = 1,
+            /// <summary>该台已在老化计时中：输出归老化状态机管，联动不碰（防中途断电烧屏）</summary>
+            SkipInTest = 2,
+            /// <summary>输出下发失败：硬件状态未变，需要人工查耦合器</summary>
+            Failed = 3
+        }
+
+        /// <summary>
+        /// 勾选联动后工位应处的输出状态（纯函数：勾选=开真空+上电，取消=关真空+下电）。
+        /// <para>做什么：操作员在左侧工位网格勾上/取消勾选某台工位时，本函数给出该台
+        /// 真空电磁阀与载台电源应写入的目标状态，供执行侧下发 IO。</para>
+        /// <para>为什么要有"跳过已上电的台"这层判定：勾选联动会让载台带电，
+        /// 而台一旦已经在老化计时中（已上电计时），取消勾选若照常"关真空+下电"，
+        /// 等于把正在烧的屏中途断电——那是事故而不是"取消勾选"。
+        /// 所以已在测的台一律不动输出（勾选只影响后续操作的选择范围）。</para>
+        /// <para>为什么"取消勾选"要关阀断电：勾选是"这台上料了、准备测"的操作意图，
+        /// 取消勾选就是"这台不测了"，此时真空与电源必须收回，否则产品白耗电、
+        /// 治具一直夹着不放开，客户现场也确认了这个口径（取消就关电关气）。</para>
+        /// </summary>
+        /// <param name="selected">该台勾选状态（true=刚勾上，false=刚取消勾选）</param>
+        /// <param name="alreadyPoweredOn">该台当前是否已上电（老化计时中的台为 true）</param>
+        /// <param name="enabled">勾选联动开关是否开启（false=关闭联动，勾选只作批量选择用不动硬件）</param>
+        /// <param name="powerOn">输出目标值（true=开真空+上电，false=关真空+下电）；跳过时为 false</param>
+        /// <returns>
+        /// Apply → 按 powerOn 写输出；
+        /// SkipDisabled → 联动开关关闭，不写；
+        /// SkipInTest → 台在烧屏中，不写（保护在烧的产品）。
+        /// </returns>
+        public static SelectionPowerDecision ResolveSelectionPowerAction(bool selected, bool alreadyPoweredOn,
+            bool enabled, out bool powerOn)
+        {
+            // 联动开关关闭：勾选只作批量选择用，不动硬件。
+            if (!enabled)
+            {
+                powerOn = false;
+                return SelectionPowerDecision.SkipDisabled;
+            }
+            // 已在老化计时中的台：输出归老化状态机管，勾选联动不碰（避免中途断电烧屏）。
+            if (alreadyPoweredOn)
+            {
+                powerOn = false;
+                return SelectionPowerDecision.SkipInTest;
+            }
+            powerOn = selected;
+            return SelectionPowerDecision.Apply;
+        }
+
+        /// <summary>
+        /// 勾选联动的现场提示文案（纯函数：跳过/失败原因 → 一句话说明 + 正确操作路径）。
+        /// <para>做什么：联动没生效时在状态栏给操作员一句话说明"哪几台、为什么、接下来怎么办"。</para>
+        /// <para>为什么提示必须说清"接下来怎么办"：在测台取消勾选被拒时，光说"未生效"，
+        /// 操作员只会反复点（越点越以为坏了）。文案必须直接给出正确路径
+        /// （要停这台请点【停止运行】），并且该台仍留在选中集里，保证这条路径真的走得通。</para>
+        /// <para>为什么文案要短：状态栏一行放不下长句，句子太长会被别的状态栏内容挤掉。</para>
+        /// </summary>
+        /// <param name="deviceIds">涉及的工位编号</param>
+        /// <param name="decision">判定/执行结果</param>
+        /// <param name="cancelRequested">本次操作是不是"取消勾选"（false=勾选）</param>
+        /// <returns>提示文案；Apply 返回空串（无提示）</returns>
+        public static string BuildSelectionPowerHint(int[] deviceIds, SelectionPowerDecision decision,
+            bool cancelRequested)
+        {
+            if (decision == SelectionPowerDecision.Apply) return "";
+            if (deviceIds == null || deviceIds.Length == 0) return "";
+
+            // 工位号清单：最多列 3 个，超出用"等N台"，免得把状态栏一行撑爆。
+            string ids = FormatStationIds(deviceIds);
+
+            switch (decision)
+            {
+                case SelectionPowerDecision.SkipInTest:
+                    // 在测台取消勾选：提示要给出正确路径——要停这台请走【停止运行】（有确认框），
+                    // 而不是在这里偷偷断电（那会把正在烧的屏中途断掉）。
+                    return cancelRequested
+                        ? ids + "在测，取消勾选未生效（停止请点【停止运行】）"
+                        : ids + "在测，勾选联动已跳过";
+                case SelectionPowerDecision.SkipDisabled:
+                    return "勾选联动已关闭（系统设置可开）";
+                case SelectionPowerDecision.Failed:
+                    return ids + "联动下发失败，请查耦合器";
+                default:
+                    return "";
+            }
+        }
+
+        /// <summary>
+        /// 工位号清单文本（纯函数：最多列 3 个，超出用"等N台"）。
+        /// <para>为什么要抽出来：台号清单在"提示文案""弹窗文案""日志"三处都要用，
+        /// 各写一份必然出现"有的地方列 3 个、有的地方列全部"的不一致；
+        /// 收成一处后，72 台同屏时状态栏也不会被长台号列表撑爆。</para>
+        /// <para>为什么台号自带"号"字：拼文案时会出现"3、7号在测"这种别扭表达
+        /// （顿号后面接"号"读起来像漏字），统一在这里带上"号"，
+        /// 调用方直接拼句子即可（"3号、7号在烧屏" / "3号等12台断电失败"）。</para>
+        /// </summary>
+        /// <param name="deviceIds">工位编号数组（null/空 → 空串）</param>
+        /// <returns>形如 "3号、7号" 或 "3号等12台"</returns>
+        public static string FormatStationIds(int[] deviceIds)
+        {
+            if (deviceIds == null || deviceIds.Length == 0) return "";
+            if (deviceIds.Length <= 3)
+            {
+                var parts = new List<string>();
+                foreach (int id in deviceIds) parts.Add(id.ToString() + "号");
+                return string.Join("、", parts.ToArray());
+            }
+            return deviceIds[0].ToString() + "号等" + deviceIds.Length + "台";
+        }
+
+        /// <summary>
+        /// 取消勾选时，用户对"正在烧屏的台"的选择。
+        /// <para><b>为什么要让操作员自己选</b>：取消勾选的常规语义是"这台不测了 → 关气断电"，
+        /// 可取消的台里混着正在烧屏的台时，两种自动做法都不对：
+        /// 直接断电 = 把正在烧的屏中途断掉（那是事故）；静默跳过 = 操作员看到"勾选框取消了、
+        /// 电还通着"，会当成软件坏了报回来。
+        /// 所以把两种后果并排摆出来让操作员选：跳过（保护在烧的屏）还是全部断电关气（立刻收回硬件）。</para>
+        /// </summary>
+        public enum SelectionCancelChoice
+        {
+            /// <summary>跳过正在烧屏的台：它们保持原样（继续烧屏、保持勾选、未断电），其余台照常关气断电</summary>
+            SkipInTest = 0,
+            /// <summary>全部断电关气：正在烧屏的台也停止烧屏并关气断电（本次不判完成，记中止）</summary>
+            StopAll = 1
+        }
+
+        /// <summary>
+        /// 求"本次取消勾选的台"与"正在测试的台"的交集（纯函数：弹窗判定用）。
+        /// <para>做什么：界面在弹"取消勾选与烧屏冲突"确认框之前先算一遍——
+        /// 到底哪几台在烧屏需要用户决策，没在烧屏的台直接走常规取消（关气断电），不必打扰操作员。</para>
+        /// <para>为什么按"取消勾选的台"求交集而不是看"全厂在测台"：
+        /// 只有正在被取消的这几台才会发生"要不要断电"的冲突，别台在测与本次操作无关。</para>
+        /// </summary>
+        /// <param name="cancelIds">本次被取消勾选的工位号</param>
+        /// <param name="testingIds">当前正在测试的工位号</param>
+        /// <returns>冲突台号（保持 cancelIds 的顺序、去重）；无冲突返回空数组</returns>
+        public static int[] ResolveSelectionCancelConflict(int[] cancelIds, int[] testingIds)
+        {
+            if (cancelIds == null || cancelIds.Length == 0) return new int[0];
+            if (testingIds == null || testingIds.Length == 0) return new int[0];
+            var testingSet = new HashSet<int>(testingIds);
+            var result = new List<int>();
+            foreach (int id in cancelIds)
+            {
+                if (testingSet.Contains(id) && !result.Contains(id)) result.Add(id);
+            }
+            return result.ToArray();
+        }
+
+        /// <summary>
+        /// 取消勾选冲突弹窗的主提示文案（纯函数）。
+        /// <para>文案口径：一句话说清"哪几台、正在做什么"，台号单独一行放大加粗，
+        /// 让操作员一眼扫到是自己刚点的那些台（72 格同屏时最容易看错是哪台）。</para>
+        /// </summary>
+        /// <param name="inTestIds">正在烧屏、需要用户决策的台号</param>
+        /// <returns>主提示文案；无冲突返回空串</returns>
+        public static string BuildSelectionCancelConflictText(int[] inTestIds)
+        {
+            if (inTestIds == null || inTestIds.Length == 0) return "";
+            return "取消选中的工位中有 " + inTestIds.Length + " 台正在烧屏测试";
+        }
+
+        /// <summary>
+        /// 取消勾选冲突处理结果的状态栏提示（纯函数：三类结果分别说清）。
+        /// <para>为什么三类要分开说：失败＝该断没断成功（查耦合器）、跳过＝按用户选择保护在烧的屏、
+        /// 已停止＝按用户选择把烧屏中断了（本次不判完成）。混成一句"操作完成"，
+        /// 操作员既不知道该不该去查硬件，也不敢确认产品到底算不算测过。</para>
+        /// </summary>
+        /// <param name="stopped">已停止烧屏并断电关气的台号（用户选"全部断电关气"且下发成功）</param>
+        /// <param name="skipped">保持原样的台号（用户选"跳过烧屏台"）</param>
+        /// <param name="failed">断电失败的台号（台仍在烧屏，状态未变）</param>
+        /// <returns>提示文案；无特殊结果返回空串</returns>
+        public static string BuildSelectionCancelConflictHint(int[] stopped, int[] skipped, int[] failed)
+        {
+            if (failed != null && failed.Length > 0)
+                return FormatStationIds(failed) + "断电失败，仍在烧屏（已保持勾选，请查耦合器）";
+            if (skipped != null && skipped.Length > 0)
+                return FormatStationIds(skipped) + "在烧屏，保持原样（未断电）";
+            if (stopped != null && stopped.Length > 0)
+                return FormatStationIds(stopped) + "已停止烧屏并断电关气";
+            return "";
+        }
+
+        /// <summary>
+        /// 面板倒计时显示文本（纯函数：剩余秒数 → HH:MM:SS）。
+        /// <para>做什么：工位面板的"延时时间"与"烧屏时间"两个框改成倒计时显示模式，
+        /// 本函数把"还剩多少秒"渲染成 HH:MM:SS 文本。</para>
+        /// <para>为什么要有这个函数：倒计时文本要在"每次刷新"时重算，
+        /// 若散落在视图层各处手拼字符串，跨小时/负数/超 99 小时的边界很容易各写一套。
+        /// 收成一个纯函数后回归可直接断言边界（0 秒、负数、跨天、&gt;99 小时）。</para>
+        /// <para>为什么超过 99 小时仍照常显示：客户现场烧屏时长多为 4~8 小时，
+        /// 但"小时"字段允许到 999，硬截断会显示成 00:00:00（看着像"已到时"），
+        /// 所以这里按实际总小时数渲染（100 小时显示 100:00:00）。</para>
+        /// </summary>
+        /// <param name="remainingSeconds">剩余秒数（负数按 0 处理：到时即 00:00:00）</param>
+        /// <returns>HH:MM:SS 文本（小时不补零到两位以上的位数由 TotalHours 决定）</returns>
+        public static string FormatCountdown(int remainingSeconds)
+        {
+            if (remainingSeconds < 0) remainingSeconds = 0;
+            int totalHours = remainingSeconds / 3600;
+            int minutes = (remainingSeconds % 3600) / 60;
+            int seconds = remainingSeconds % 60;
+            return string.Format("{0:00}:{1:00}:{2:00}", totalHours, minutes, seconds);
+        }
+
+        /// <summary>
+        /// 烧屏倒计时剩余秒数（纯函数：起点时刻 + 总时长 - 当前时刻）。
+        /// <para>做什么：老化计时中的工位，面板"烧屏时间"框显示"还剩多久烧完"
+        /// （客户要求从 04:00:00 变成 03:49:22 这样逐秒递减）。</para>
+        /// <para>为什么不用"总时长 - 已跑时长"现算：总时长在启动瞬间已定格
+        /// （_sessionDurationSecs），起点时刻是上电那一刻（_testStartTimes），
+        /// 两者都是定格值，直接相减才是真剩余；中途改配方不影响在跑的这一轮。</para>
+        /// </summary>
+        /// <param name="powerOnTime">本次上电时刻（老化计时起点；MinValue=尚未上电）</param>
+        /// <param name="durationSeconds">本次定格的烧屏总时长（秒；≤0=不限时长）</param>
+        /// <param name="now">当前时刻</param>
+        /// <returns>剩余秒数（负数钳到 0；不限时长返回 -1 表示"不显示倒计时"）</returns>
+        public static int ComputeRemainingBurnInSeconds(DateTime powerOnTime, int durationSeconds, DateTime now)
+        {
+            if (durationSeconds <= 0) return -1;          // 不限时长：没有倒计时可言
+            if (powerOnTime == DateTime.MinValue) return -1; // 还没上电：倒计时未开始
+            double elapsed = (now - powerOnTime).TotalSeconds;
+            if (elapsed < 0) elapsed = 0;                   // 时钟回拨：按没跑算
+            int remaining = durationSeconds - (int)elapsed;
+            return remaining > 0 ? remaining : 0;
+        }
+
+        /// <summary>
+        /// 延时倒计时剩余秒数（纯函数：开阀时刻 + 延时时长 - 当前时刻）。
+        /// <para>做什么：客户要求"延时时间"框也改成倒计时显示模式——
+        /// 抽真空阶段显示"还要等多久才上电"，到 00:00:00 后转入烧屏倒计时。</para>
+        /// <para>为什么延时倒计时从"开阀时刻"起算：延时的定义就是"开阀后等这么久才上电"
+        /// （DeviceManager 的 ShouldPowerOn 用 elapsedSinceValveOpen 判定），
+        /// 倒计时必须与判定同源，否则面板显示的剩余时间和实际何时上电对不上。</para>
+        /// </summary>
+        /// <param name="valveOpenTime">本次开阀时刻（延时计时起点；MinValue=未开阀）</param>
+        /// <param name="delaySeconds">本次定格的延时时长（秒；≤0=无延时）</param>
+        /// <param name="now">当前时刻</param>
+        /// <returns>剩余秒数（负数钳到 0；无延时返回 -1 表示"不显示倒计时"）</returns>
+        public static int ComputeRemainingDelaySeconds(DateTime valveOpenTime, int delaySeconds, DateTime now)
+        {
+            if (delaySeconds <= 0) return -1;             // 无延时：不显示倒计时
+            if (valveOpenTime == DateTime.MinValue) return -1;
+            double elapsed = (now - valveOpenTime).TotalSeconds;
+            if (elapsed < 0) elapsed = 0;
+            int remaining = delaySeconds - (int)elapsed;
+            return remaining > 0 ? remaining : 0;
         }
     }
 }

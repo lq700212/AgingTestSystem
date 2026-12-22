@@ -161,6 +161,62 @@
   `_descriptions` + `_categories`）。`ValidateValue` 的布尔分支是硬编码 switch，
   只进 `_boolKeys` 会导致"YES 也能过"——回归里"布尔键一致"锁（逐项 true/false 过、YES 不过）
   就是防这个的，改完看它变绿才算完。
+- **勾选联动（2026-12 客户需求，"勾选工位自动开真空+电源"）**：网格勾选/取消勾选 → 主窗体转
+  `DeviceManager.ApplySelectionPower` 写 IO（勾选=开真空+上电；取消=关真空+下电）。
+  - **网格抛事件而不是主窗体轮询**：勾选有三条交互路径（点选中框/点面板空白/点行全选按钮），
+    网格是唯一知道"哪几台状态变了"的地方，主窗体去猜必然漏（行全选一次变 8 台）。
+  - **判定必须走纯函数** `AgingSequencer.ResolveSelectionPowerAction(selected, alreadyPoweredOn, enabled)`
+    （回归直接断言），**"已在老化计时中的台不动作"**是硬安全边界：取消勾选若照常断电 =
+    把正在烧的屏中途断电（事故而非"取消勾选"）。
+  - **输出点编号只在 DeviceManager 拼**（真空阀=TotalInputs+台号，载台电=TotalInputs+TotalBarometers+台号），
+    主窗体不许自己拼点号（拼错就是往别的台下发指令）。
+  - **预备态 `_prePoweredStates` 必须在 7 个清理点同步清零**（启动消费/停止/复位/急停/完成/报警/重建数组），
+    少清一处就留下"幽灵预备态" → 下次启动误走断电重启路径。
+  - **勾选联动要能整体关掉**（`SelectAutoVacuumPower`，跟机器 App.config 缺省 true＝按客户要求预置）：
+    它会真的给载台带电，属会动硬件的行为，不同产线习惯不同，勾选只当批量选择用的现场要能关。
+  - **"不动作"必须有现场反馈，否则客户当成 bug 报回来**（2026-12 教训）：
+    联动不生效有三类原因，必须分开报、分开画、分开说文案：
+    ① 在测台被保护性跳过（琥珀描边）② 联动开关被关（琥珀描边＋提示指向设置）
+    ③ 输出下发失败（**红**描边＋提示指向耦合器）。跳过的台号要在提示里点名。
+  - **提示必须给"接下来怎么办"，不能只说"未生效"**：在测台取消勾选时，
+    文案要直接写"停止请点【停止运行】"，否则操作员只会反复点同一个按钮（越点越以为坏了）。
+  - **提示不弹模态框**：勾选是高频动作，弹框挡住整屏工位区；用"面板描边＋状态栏一句话"，
+    状态栏提示标签插在 `statusStripMain` 最前（宽度不够时靠右的先被裁，提示要优先可见），
+    6 秒自动清除（Timer 挂 components，Tick 入口自查关窗竞态）。
+  - **【例外】取消勾选且里面有正在烧屏的台 → 必须弹窗让操作员自己选**
+    （客户 2026-12 明确要求，取代"静默回滚"方案）：
+    【跳过烧屏台】保持原样（继续烧屏、保持勾选、不断电）／
+    【全部断电关气】停烧屏并关气断电（本次不判完成，事件记中止）。
+    **默认焦点必须落在"跳过"上，关窗＝跳过**——系统 MessageBox 的"是/否"分不清后果、
+    默认按钮还落在危险侧（顺手回车就停掉正在烧的屏），所以自建
+    `Dialogs/SelectionCancelConflictForm`（纯代码窗，照抄 `FanCalibrationForm` 缩放口径：
+    `AutoScaleMode=None`＋`ZoomScaleRect`，内容从 y=47 起排）。
+    弹窗只在这一处用（真正需要人决策的地方），其余"不动作"一律走描边＋状态栏。
+  - **"直接断电关气"必须连老化状态机一起停**：只写 IO 会留下软硬分叉
+    （软件还认为在烧屏、到时还会判完成，硬件却已断电）；
+    走 `DeviceManager.StopTesting`（先写 IO、成功才清状态机）。
+    执行入口 `DeviceManager.ApplySelectionCancel(deviceIds, choice)` 逐台回报
+    （已停止/保持原样/断电失败/其余台已断电）。
+  - **跳过与失败都要回滚勾选**：跳过的台保持"仍勾选"（既让操作员看得出这台没被取消，
+    也保住【停止运行】作用于选中台这条停止路径）；断电失败同样回滚
+    （台仍在测，勾选若留在取消态，既没停掉、也不在选中集里，流程直接断掉）。
+    回滚走 `WorkstationGridView.SetSelected`（该方法不抛事件，不会回环）。
+  - **高亮描边画面板内沿 1px 处、不画外沿**：面板间隙只有 2px，画外沿会与邻格描边连成一片。
+    宽度用固定 3 物理像素不随缩放变小（一屏 72 格，按比例缩到 1px 就看不见了）。
+    到期靠采集刷新（1Hz）重绘时擦除，**不额外挂定时器**（少一处关窗竞态）。
+  - **执行侧必须逐台回报结果**（`DeviceManager.SelectionPowerResult`：已应用/在测跳过/
+    开关关闭/下发失败），界面才能分别高亮与提示；纯函数 `AgingSequencer.ResolveSelectionPowerAction`
+    返回**枚举**（`SelectionPowerDecision`）而不是 bool——bool 表达不了"为什么没做"。
+- **面板倒计时显示（2026-12 客户需求）**：延时时间框与烧屏时间框由设定值改**剩余时间倒计时**
+  （04:00:00 → 03:49:22 逐秒递减），不在计时中回退显示设定值。
+  - **倒计时必须在 DeviceManager 侧算好下发**（`BarometerData.BurnInRemainingSeconds` /
+    `DelayRemainingSeconds`，-1=无倒计时），**面板不许自己算**：面板拿不到老化状态机的定格参数
+    （起点时刻/总时长），自己算必然与"到时自动完成"分叉。计算口径收在纯函数
+    `AgingSequencer.ComputeRemainingBurnInSeconds` / `ComputeRemainingDelaySeconds`。
+  - **倒计时与"到时自动完成"必须用同一份定格参数**（`_testStartTimes` + `_sessionDurationSecs`），
+    否则面板显示 03:49:22 而软件按另一套判完成。
+  - **格式化用总小时不取模 24**（`FormatCountdown`）：客户烧屏多在 4~8 小时，但硬截断会把
+    100 小时显示成 04:00:00（看着像"已到时"）。
 - **新增工艺策略 key 六处同步（V1.67，枚举型配置走另一套）**：`PolicyEnums` 枚举（0 值=现状行为，
   只能追加禁改序）+ `DeviceConfig` 属性（缺省=现状）+ `ProjectPolicyStore.PolicyKeys`
   （**唯一名单**，分流/校验/叠加全认它）+ `EnumOptions` 下拉选项（中文显示/英文存储，
@@ -613,6 +669,7 @@
 | `AgingTestSystem/Services/SoftwareActivation.cs` + `Dialogs/SoftActivation.cs` | 软件授权（V1.87；与 HJVision 同源同口径，细化约定见下方"软件授权铁律"） |
 | `AgingTestSystem/Controls/DataGridViewNumericUpDownCell.cs` | 数字/下拉单元格控件 |
 | `.opencode/skills/agingtest-regression/` | 项目最终测试验证技能：冒烟 + 全量回归用例（tests/TestRunner.cs 为用例源码，新用例一律沉淀于此） |
+| `Docs/ui_design_mockups.html` | UI 设计稿工作台（5 套方案 × 10 页 × 11 弹窗 × 四视图，浏览器直接打开；评审用，非产品代码） |
 | `CHANGELOG.md` | 版本改动记录（最新在前，V1.xx 小节） |
 
 ## 软件授权铁律（V1.87 重写：与 HJVision 同源，同一套《获取激活码》工具通用；涉及授权的改动必读）

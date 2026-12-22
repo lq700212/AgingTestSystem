@@ -230,8 +230,7 @@ foreach ($file in $files) {
         foreach ($tm in [regex]::Matches($full, "(?m)^\s*(?:private|readonly|private\s+readonly)[\w\.\s,<>]*\bTimer\s+(_\w+)")) {
             $fld = $tm.Groups[1].Value
             $decl = $tm.Value
-            if ($full -match [regex]::Escape($fld) + "\s*=\s*new[^\;]*\(\s*components\s*\)") { continue }
-            if ($full -match [regex]::Escape($fld) + "\s*=\s*new[^\;]*\(\s*this\.components\s*\)") { continue }
+            if ($full -match [regex]::Escape($fld) + "\s*=\s*new[^\;]*\(\s*(?:this\.|host\.)?components\s*\)") { continue }
             # ?.Dispose（DeviceManager 的 _collectTimer?.Dispose() 之类）同样算数。
             if ($full -notmatch [regex]::Escape($fld) + "\s*\?*\.Dispose\(\)") {
                 $high += "R6 HIGH $($rel) Timer 字段 $fld 无 Dispose（OnFormClosed/Dispose 里 Stop+Dispose）"

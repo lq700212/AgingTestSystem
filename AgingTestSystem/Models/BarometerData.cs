@@ -61,6 +61,24 @@ namespace AgingTestSystem.Models
         public TimeSpan BurnInTime { get; set; }
 
         /// <summary>
+        /// 烧屏倒计时剩余秒数（客户 2026-12 需求：面板"烧屏时间"框改成倒计时显示）
+        /// <para>取值口径：-1 = 不显示倒计时（未上电 / 不限时长 / 未在测试）；
+        /// ≥0 = 还剩多少秒烧完（到点为 0）。</para>
+        /// <para>由 DeviceManager 采集循环按定格参数算好下发（计算口径见
+        /// AgingSequencer.ComputeRemainingBurnInSeconds），面板只管显示——
+        /// 判定口径只有一份，面板自己算必然与执行侧分叉。</para>
+        /// </summary>
+        public int BurnInRemainingSeconds { get; set; } = -1;
+
+        /// <summary>
+        /// 延时倒计时剩余秒数（客户 2026-12 需求：面板"延时时间"框也改成倒计时显示）
+        /// <para>取值口径：-1 = 不显示倒计时（无延时 / 未开阀）；≥0 = 还差多少秒上电。</para>
+        /// <para>与烧屏倒计时同源同口径（见 AgingSequencer.ComputeRemainingDelaySeconds），
+        /// 面板两个框统一是"还剩多久"的语义，不再一个显示设定值一个显示倒计时。</para>
+        /// </summary>
+        public int DelayRemainingSeconds { get; set; } = -1;
+
+        /// <summary>
         /// 真空是否到位（当前压力是否已达到该工位有效负压阈值，
         /// 由 DeviceManager 在每次采集时判定后填入：测试中用启动时定格的本次任务阈值，
         /// 未测试用全局阈值；跳过抽真空恒为 true）。
@@ -121,6 +139,8 @@ namespace AgingTestSystem.Models
                 LastTestResult = this.LastTestResult,
                 DelayTime = this.DelayTime,
                 BurnInTime = this.BurnInTime,
+                BurnInRemainingSeconds = this.BurnInRemainingSeconds,
+                DelayRemainingSeconds = this.DelayRemainingSeconds,
                 VacuumInRange = this.VacuumInRange,
                 CollectTime = this.CollectTime,
                 // 数组深拷贝，避免外部修改影响原对象

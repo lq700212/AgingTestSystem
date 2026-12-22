@@ -199,6 +199,7 @@ namespace AgingTestSystem.Tests
                 { "DeviceManagerMes", DeviceManagerMesTests },
                 { "DeviceManagerRules", DeviceManagerRulesTests },
                 { "DeviceManagerIdentity", DeviceManagerIdentityTests },
+                { "DeviceManagerSelectionLink", DeviceManagerSelectionLinkTests },
                 { "DeviceManagerSweep", DeviceManagerSweepTests },
                 { "ProcessPolicyV170", ProcessPolicyTests },
                 { "UiStyleV172_1", UiStyleV172_1Tests },
@@ -2119,6 +2120,181 @@ namespace AgingTestSystem.Tests
                 AgingSequencer.ShouldComplete(TimeSpan.FromSeconds(3600), 3600));
             Check("超过时长完成",
                 AgingSequencer.ShouldComplete(TimeSpan.FromSeconds(3601), 3600));
+
+            // ── 勾选联动（2026-12 客户需求）：勾选=开真空+上电，取消=关阀断电 ──
+            bool pOn;
+            Check("[勾选联动] 勾选→动作执行且上电",
+                AgingSequencer.ResolveSelectionPowerAction(true, false, true, out pOn)
+                    == AgingSequencer.SelectionPowerDecision.Apply && pOn);
+            Check("[勾选联动] 取消勾选→动作执行且断电",
+                AgingSequencer.ResolveSelectionPowerAction(false, false, true, out pOn)
+                    == AgingSequencer.SelectionPowerDecision.Apply && !pOn);
+            Check("[勾选联动] 在测台勾选跳过（不打断烧屏）",
+                AgingSequencer.ResolveSelectionPowerAction(true, true, true, out pOn)
+                    == AgingSequencer.SelectionPowerDecision.SkipInTest && !pOn);
+            Check("[勾选联动] 在测台取消勾选跳过（不中途断电）",
+                AgingSequencer.ResolveSelectionPowerAction(false, true, true, out pOn)
+                    == AgingSequencer.SelectionPowerDecision.SkipInTest && !pOn);
+            Check("[勾选联动] 开关关闭时跳过（只作批量选择）",
+                AgingSequencer.ResolveSelectionPowerAction(true, false, false, out pOn)
+                    == AgingSequencer.SelectionPowerDecision.SkipDisabled && !pOn);
+
+            // ── 勾选联动的现场提示文案（"不动作"必须说清哪台/为什么/接下来怎么办，
+            //    否则操作员只会当成 bug 反复点）──
+            string hintCancel = AgingSequencer.BuildSelectionPowerHint(
+                new[] { 3 }, AgingSequencer.SelectionPowerDecision.SkipInTest, true);
+            string hintSelect = AgingSequencer.BuildSelectionPowerHint(
+                new[] { 3 }, AgingSequencer.SelectionPowerDecision.SkipInTest, false);
+            Check("[勾选联动] 在测取消提示含台号",
+                hintCancel.Contains("3号在测"));
+            Check("[勾选联动] 在测取消提示给出停止路径（停止运行）",
+                hintCancel.Contains("停止运行"));
+            Check("[勾选联动] 在测勾选提示说明联动已跳过",
+                hintSelect.Contains("联动已跳过"));
+            Check("[勾选联动] 开关关闭提示指向设置入口",
+                AgingSequencer.BuildSelectionPowerHint(new[] { 3 },
+                    AgingSequencer.SelectionPowerDecision.SkipDisabled, true).Contains("系统设置"));
+            Check("[勾选联动] 失败提示指向耦合器",
+                AgingSequencer.BuildSelectionPowerHint(new[] { 3 },
+                    AgingSequencer.SelectionPowerDecision.Failed, true).Contains("耦合器"));
+            Check("[勾选联动] 正常执行不提示",
+                AgingSequencer.BuildSelectionPowerHint(new[] { 3 },
+                    AgingSequencer.SelectionPowerDecision.Apply, true) == "");
+            Check("[勾选联动] 多台提示收敛成等N台",
+                AgingSequencer.BuildSelectionPowerHint(new[] { 1, 2, 3, 4, 5 },
+                    AgingSequencer.SelectionPowerDecision.SkipInTest, false).Contains("等5台"));
+            Check("[勾选联动] 空工位号不提示",
+                AgingSequencer.BuildSelectionPowerHint(new int[0],
+                    AgingSequencer.SelectionPowerDecision.SkipInTest, true) == "");
+
+            // 高亮描边必须落到"指定的那台"面板上（界面靠它定位是哪台没反应）
+            WorkstationGridView gridHl = null;
+            try
+            {
+                gridHl = new WorkstationGridView();
+                gridHl.Configure(1, 1, 4);
+                gridHl.HighlightDevices(new[] { 2 },
+                    WorkstationGridView.SelectionHighlightKind.Warning, 3000);
+                object itemsObj = typeof(WorkstationGridView)
+                    .GetField("_items", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(gridHl);
+                string hlKind = "";
+                DateTime hlUntil = DateTime.MinValue;
+                foreach (System.Collections.DictionaryEntry de in (System.Collections.IDictionary)itemsObj)
+                {
+                    if ((int)de.Key != 2) continue;
+                    hlKind = de.Value.GetType().GetField("HighlightKind").GetValue(de.Value).ToString();
+                    hlUntil = (DateTime)de.Value.GetType().GetField("HighlightUntil").GetValue(de.Value);
+                }
+                Check("[勾选联动] 高亮落到指定面板(Warning)", hlKind == "Warning",
+                    "实际 " + hlKind);
+                Check("[勾选联动] 高亮带到期时间(会自动消失)", hlUntil > DateTime.Now);
+            }
+            finally { if (gridHl != null) gridHl.Dispose(); }
+
+            // ── 取消勾选与"正在烧屏"的冲突（客户 2026-12 需求：弹窗让操作员选）──
+            Check("[取消冲突] 冲突=取消台∩在测台",
+                AgingSequencer.ResolveSelectionCancelConflict(new[] { 2, 3 }, new[] { 3, 5 })
+                    .SequenceEqual(new[] { 3 }));
+            Check("[取消冲突] 没有在测台就不冲突",
+                AgingSequencer.ResolveSelectionCancelConflict(new[] { 1, 2 }, new int[0]).Length == 0);
+            Check("[取消冲突] 取消的台都不在测就不冲突",
+                AgingSequencer.ResolveSelectionCancelConflict(new[] { 1 }, new[] { 2, 3 }).Length == 0);
+            Check("[取消冲突] 空输入不冲突",
+                AgingSequencer.ResolveSelectionCancelConflict(null, new[] { 1 }).Length == 0
+                && AgingSequencer.ResolveSelectionCancelConflict(new[] { 1 }, null).Length == 0);
+            Check("[取消冲突] 重复台号去重",
+                AgingSequencer.ResolveSelectionCancelConflict(new[] { 3, 3 }, new[] { 3 }).Length == 1);
+            Check("[取消冲突] 弹窗文案带台数",
+                AgingSequencer.BuildSelectionCancelConflictText(new[] { 3, 7 }).Contains("2 台正在烧屏"));
+            Check("[取消冲突] 弹窗文案无冲突时为空",
+                AgingSequencer.BuildSelectionCancelConflictText(new int[0]) == "");
+            Check("[取消冲突] 失败提示指向耦合器",
+                AgingSequencer.BuildSelectionCancelConflictHint(null, null, new[] { 4 }).Contains("耦合器"));
+            Check("[取消冲突] 跳过提示说明保持原样",
+                AgingSequencer.BuildSelectionCancelConflictHint(null, new[] { 4 }, null).Contains("保持原样"));
+            Check("[取消冲突] 停止提示说明已断电关气",
+                AgingSequencer.BuildSelectionCancelConflictHint(new[] { 4 }, null, null).Contains("断电关气"));
+            Check("[取消冲突] 无特殊结果不提示",
+                AgingSequencer.BuildSelectionCancelConflictHint(null, null, null) == "");
+            Check("[台号清单] 3个以内全列（自带号字，拼接句子不别扭）",
+                AgingSequencer.FormatStationIds(new[] { 1, 2, 3 }) == "1号、2号、3号");
+            Check("[台号清单] 超过3个用等N台",
+                AgingSequencer.FormatStationIds(new[] { 1, 2, 3, 4, 5 }) == "1号等5台");
+
+            // —— 取消冲突决策窗：构造冒烟 + 安全默认（只构造不 Show，回归用例禁弹模态框）——
+            var conflictForm = new Dialogs.SelectionCancelConflictForm(new[] { 3, 7 });
+            try
+            {
+                var cFlags = BindingFlags.NonPublic | BindingFlags.Instance;
+                Check("冲突窗AutoScale=None（Sunny canonical）",
+                    conflictForm.AutoScaleMode == AutoScaleMode.None);
+                // 安全默认：关窗/未做选择 = 跳过烧屏台（不能替操作员做危险决定）
+                Check("冲突窗默认选择=跳过烧屏台",
+                    conflictForm.Choice == AgingSequencer.SelectionCancelChoice.SkipInTest);
+                Check("冲突窗关键控件齐全",
+                    typeof(Dialogs.SelectionCancelConflictForm).GetField("_lblTitle", cFlags)?.GetValue(conflictForm) != null
+                    && typeof(Dialogs.SelectionCancelConflictForm).GetField("_lblIds", cFlags)?.GetValue(conflictForm) != null
+                    && typeof(Dialogs.SelectionCancelConflictForm).GetField("_lblOptSkip", cFlags)?.GetValue(conflictForm) != null
+                    && typeof(Dialogs.SelectionCancelConflictForm).GetField("_lblOptStop", cFlags)?.GetValue(conflictForm) != null
+                    && typeof(Dialogs.SelectionCancelConflictForm).GetField("_btnSkip", cFlags)?.GetValue(conflictForm) != null
+                    && typeof(Dialogs.SelectionCancelConflictForm).GetField("_btnStopAll", cFlags)?.GetValue(conflictForm) != null);
+                // 台号必须出现在窗里（72 格同屏，操作员要一眼看到是哪几台）
+                var idsLbl = typeof(Dialogs.SelectionCancelConflictForm)
+                    .GetField("_lblIds", cFlags)?.GetValue(conflictForm) as Control;
+                Check("冲突窗显示冲突台号",
+                    idsLbl != null && idsLbl.Text.Contains("3") && idsLbl.Text.Contains("7"));
+                // 回车必须落在安全选项上（顺手回车不能把正在烧的屏停了）
+                var acceptBtn = conflictForm.AcceptButton as Control;
+                Check("冲突窗默认按钮=跳过（不是断电）",
+                    acceptBtn != null && acceptBtn.Text.Contains("跳过"));
+                // 内容不溢出客户区、不压自绘标题（Y<35 会被静默搬到 35 压标题）
+                int cMaxRight = 0, cMaxBottom = 0, cMinTop = int.MaxValue;
+                foreach (Control c in conflictForm.Controls)
+                {
+                    if (c.Right > cMaxRight) cMaxRight = c.Right;
+                    if (c.Bottom > cMaxBottom) cMaxBottom = c.Bottom;
+                    if (c.Top < cMinTop) cMinTop = c.Top;
+                }
+                Check("冲突窗内容不超出客户区",
+                    cMaxRight <= conflictForm.ClientSize.Width && cMaxBottom <= conflictForm.ClientSize.Height);
+                Check("冲突窗内容避开标题禁区(Y≥47)", cMinTop >= 47);
+                // 两个按钮不能重叠（重叠=第二个点不到）
+                var skipBtn = typeof(Dialogs.SelectionCancelConflictForm)
+                    .GetField("_btnSkip", cFlags)?.GetValue(conflictForm) as Control;
+                var stopBtn = typeof(Dialogs.SelectionCancelConflictForm)
+                    .GetField("_btnStopAll", cFlags)?.GetValue(conflictForm) as Control;
+                Check("冲突窗两个按钮不重叠",
+                    skipBtn != null && stopBtn != null && !skipBtn.Bounds.IntersectsWith(stopBtn.Bounds));
+            }
+            finally { conflictForm.Dispose(); }
+
+            // ── 倒计时格式与剩余秒数（面板延时/烧屏时间改倒计时显示）──
+            Check("[倒计时] 格式 04:49:22（4小时49分22秒）",
+                AgingSequencer.FormatCountdown(4 * 3600 + 49 * 60 + 22) == "04:49:22");
+            Check("[倒计时] 0秒=00:00:00",
+                AgingSequencer.FormatCountdown(0) == "00:00:00");
+            Check("[倒计时] 负数钳到 00:00:00",
+                AgingSequencer.FormatCountdown(-1) == "00:00:00");
+            Check("[倒计时] 超24小时按总小时显示（30小时=30:00:00）",
+                AgingSequencer.FormatCountdown(30 * 3600) == "30:00:00");
+
+            DateTime t0 = new DateTime(2026, 12, 22, 10, 0, 0);
+            Check("[倒计时] 烧屏剩余=总时长-已跑",
+                AgingSequencer.ComputeRemainingBurnInSeconds(t0, 3600, t0.AddMinutes(10)) == 3000);
+            Check("[倒计时] 烧屏到点剩余0（不出现负数）",
+                AgingSequencer.ComputeRemainingBurnInSeconds(t0, 3600, t0.AddHours(2)) == 0);
+            Check("[倒计时] 不限时长不显示倒计时(-1)",
+                AgingSequencer.ComputeRemainingBurnInSeconds(t0, 0, t0) == -1);
+            Check("[倒计时] 未上电不显示倒计时(-1)",
+                AgingSequencer.ComputeRemainingBurnInSeconds(DateTime.MinValue, 3600, t0) == -1);
+            Check("[倒计时] 时钟回拨按没跑算",
+                AgingSequencer.ComputeRemainingBurnInSeconds(t0, 3600, t0.AddMinutes(-5)) == 3600);
+            Check("[倒计时] 延时剩余=延时-已等",
+                AgingSequencer.ComputeRemainingDelaySeconds(t0, 60, t0.AddSeconds(25)) == 35);
+            Check("[倒计时] 延时到点剩余0",
+                AgingSequencer.ComputeRemainingDelaySeconds(t0, 60, t0.AddMinutes(5)) == 0);
+            Check("[倒计时] 无延时不显示倒计时(-1)",
+                AgingSequencer.ComputeRemainingDelaySeconds(t0, 0, t0) == -1);
 
             // ── IsVacuumBuildFailed：宽限窗口内未到位不算失败；到位后永不算失败 ──
             Check("真空已到位永远不算建立失败",
@@ -4486,10 +4662,18 @@ namespace AgingTestSystem.Tests
                     !ok("VacuumConfirmTimeoutMs", "abc") && !ok("VacuumConfirmTimeoutMs", "")
                     && !ok("VacuumConfirmTimeoutMs", "600001"));
 
-                // _boolKeys 21 项逐项过校验（防"只加一边"的配置漂移；V1.68 +MesEnabled/MesMockEnabled；V1.69 +SkipVacuum；V1.73 +VentValveEnabled；V1.74 +UsePowerMeter；V1.75 +DisplayModeEnabled；2.0.0 +PressureAlarmEnabled；2.0.0 +MuteAllAlarms；2.0.6 +VacuumAlarmBuzzerEnabled；2.0.7 +FanTempAlarmBuzzerEnabled）
+                // 勾选联动（2026-12 客户需求）：重上电间隔 0~600000 毫秒
+                Check("重上电间隔0(直接计时)合法", ok("PowerCycleIntervalMs", "0"));
+                Check("重上电间隔1000合法", ok("PowerCycleIntervalMs", "1000"));
+                Check("重上电间隔上限600000合法", ok("PowerCycleIntervalMs", "600000"));
+                Check("重上电间隔负数拦截", !ok("PowerCycleIntervalMs", "-1"));
+                Check("重上电间隔非整数拦截", !ok("PowerCycleIntervalMs", "abc"));
+                Check("重上电间隔超上限拦截", !ok("PowerCycleIntervalMs", "600001"));
+
+                // _boolKeys 22 项逐项过校验（防"只加一边"的配置漂移；V1.68 +MesEnabled/MesMockEnabled；V1.69 +SkipVacuum；V1.73 +VentValveEnabled；V1.74 +UsePowerMeter；V1.75 +DisplayModeEnabled；2.0.0 +PressureAlarmEnabled；2.0.0 +MuteAllAlarms；2.0.6 +VacuumAlarmBuzzerEnabled；2.0.7 +FanTempAlarmBuzzerEnabled；2026-12 +SelectAutoVacuumPower）
                 var boolKeys = (HashSet<string>)typeof(SettingsForm).GetField("_boolKeys",
                     BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
-                Check("布尔键21项", boolKeys != null && boolKeys.Count == 21);
+                Check("布尔键22项", boolKeys != null && boolKeys.Count == 22);
                 if (boolKeys != null)
                 {
                     bool allBoolOk = boolKeys.All(k => ok(k, "true") && ok(k, "false") && !ok(k, "YES"));
@@ -4507,7 +4691,8 @@ namespace AgingTestSystem.Tests
                         && boolKeys.Contains("SkipVacuum")
                         && boolKeys.Contains("VentValveEnabled")
                         && boolKeys.Contains("UsePowerMeter")
-                        && boolKeys.Contains("DisplayModeEnabled"));
+                        && boolKeys.Contains("DisplayModeEnabled")
+                        && boolKeys.Contains("SelectAutoVacuumPower"));
                 }
                 Check("改值比对大小写不敏感（True/true同一）",
                     !SettingsForm.IsValueChanged("True", "true")

@@ -181,6 +181,12 @@
     <Compile Include="Dialogs\SoftActivation.Designer.cs">
       <DependentUpon>SoftActivation.cs</DependentUpon>
     </Compile>
+    <Compile Include="Dialogs\SelectionCancelConflictForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Dialogs\SelectionCancelConflictForm.Designer.cs">
+      <DependentUpon>SelectionCancelConflictForm.cs</DependentUpon>
+    </Compile>
     <Compile Include="Views\WorkstationGridView.cs">
       <SubType>UserControl</SubType>
     </Compile>

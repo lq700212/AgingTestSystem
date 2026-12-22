@@ -161,6 +161,8 @@ namespace AgingTestSystem.Dialogs
             "VentValveEnabled",
             "UsePowerMeter",
             "DisplayModeEnabled",
+            // 勾选联动（2026-12 客户需求）：勾选工位自动开真空+电源，取消勾选关阀断电
+            "SelectAutoVacuumPower",
         };
 
         /// <summary>
@@ -243,6 +245,8 @@ namespace AgingTestSystem.Dialogs
                 { "CommunicationLossAlarmCount", (1, 10000, 0, 1) },
                 { "MaxTestDurationSeconds", (0, 86400, 0, 10) },
                 { "FanTempAlarmLimitC", (0, 200, 1, 0.5m) },
+                // 勾选联动：开始作业时预上电台"断电后重新上电"的等待毫秒数（0=直接计时）
+                { "PowerCycleIntervalMs", (0, 600000, 0, 100) },
             };
 
         /// <summary>
@@ -323,6 +327,10 @@ namespace AgingTestSystem.Dialogs
 
             // ===== 载台电流（V1.74：Q2 通用骨架总开关，跟机器，结构型改后重启生效）=====
             { "UsePowerMeter", "是否启用载台电流回采（false=现状：不接电表，电流恒无数据；true=按Mock开关读数，电表到货即插即用）" },
+
+            // ===== 勾选联动（2026-12 客户需求：勾选工位自动开真空+电源）=====
+            { "SelectAutoVacuumPower", "勾选工位自动开真空+电源（true=默认开启：勾上即开真空+上电，用于上料后产品测试；取消勾选自动关真空+下电。false=关闭联动，勾选只作批量选择用不动硬件）。已在老化计时中的台不受影响（取消勾选不会打断正在烧的屏）" },
+            { "PowerCycleIntervalMs", "开始作业时，已被勾选联动通上电的工位先断电、等这么久再重新上电（毫秒，默认1000；与配方延时取大，两个条件都满足才上电）。烧屏倒计时从重新上电那一刻起算，与物理烧屏时长对齐。改成 0=点开始直接计时不重新上电" },
 
             // ===== 工艺策略（V1.67：7 个待确认点全部可配，跟项目走存 Policy.json）=====
             { "ZeroDurationPolicy", "0时长启动策略：只警告=提示后可继续（现状）/硬拦截=含0时长工位直接阻断" },
@@ -441,6 +449,11 @@ namespace AgingTestSystem.Dialogs
             ("载台电流", new string[]
             {
                 "UsePowerMeter"
+            }),
+            // 勾选联动（2026-12 客户需求）：勾选工位自动开真空+电源，跟机器。
+            ("勾选联动", new string[]
+            {
+                "SelectAutoVacuumPower", "PowerCycleIntervalMs"
             }),
             // 工艺策略独立分类（行为开关 + 完成动作 + 显示模式，共 10 项；
             // VentValve 两项 V2.0.5 迁"老化测试业务"、EventIdentityMode 迁"报表导出"，
@@ -2333,6 +2346,20 @@ namespace AgingTestSystem.Dialogs
                     if (!int.TryParse(value, out _)) { error = "应为整数"; return false; }
                     return true;
 
+                // 勾选联动：重上电间隔（毫秒）。0=点开始直接计时（客户认可的等价方案）；
+                // >0=先断电等这么久再重新上电（与配方延时取大）。上限 600000（10 分钟），
+                // 超过这个值说明现场参数填错，拦下来比默默等下去好。
+                case "PowerCycleIntervalMs":
+                    {
+                        int cycleMs;
+                        if (!int.TryParse(value, out cycleMs) || cycleMs < 0 || cycleMs > 600000)
+                        {
+                            error = "应为 0~600000 的整数（毫秒，0=点开始直接计时不重新上电）";
+                            return false;
+                        }
+                        return true;
+                    }
+
                 // 字节（0~255）
                 case "IoUnitId":
                 case "FanUnitId":
@@ -2382,6 +2409,7 @@ namespace AgingTestSystem.Dialogs
                 case "VentValveEnabled":
                 case "UsePowerMeter":
                 case "DisplayModeEnabled":
+                case "SelectAutoVacuumPower":
                     if (!bool.TryParse(value, out _)) { error = "应为 true 或 false"; return false; }
                     return true;
 

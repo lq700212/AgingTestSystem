@@ -35,6 +35,9 @@ namespace AgingTestSystem.Views
                 if (_brushValueBox != null) _brushValueBox.Dispose();
                 if (_brushRowSelect != null) _brushRowSelect.Dispose();
                 if (_brushSelectUnchecked != null) _brushSelectUnchecked.Dispose();
+                // 高亮描边画笔（同属自绘 GDI 资源，控件销毁时必须放，否则长稳运行泄漏句柄）
+                if (_penHighlightWarning != null) _penHighlightWarning.Dispose();
+                if (_penHighlightError != null) _penHighlightError.Dispose();
             }
             base.Dispose(disposing);
         }

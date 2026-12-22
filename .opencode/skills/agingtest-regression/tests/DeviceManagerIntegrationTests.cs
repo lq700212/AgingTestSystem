@@ -2555,6 +2555,10 @@ namespace AgingTestSystem.Tests
             DeviceManager dm = BuildTestManager(out reader, out io, out config);
             try
             {
+                // 【防竞态】整个用例都在"暂停采集"的状态下跑：
+                // 采集线程一旦跑起来就会用真实采集结果把缓存里的 Completed 态刷回 Idle，
+                // RecordUnloadJudge 于是判成 skipped —— "首判认领"会随机红（假失败，
+                // 与被测逻辑无关）。早先 ResumeCollect 放在造完状态之后、断言之前，窗口就在那里。
                 PauseCollect(dm);
                 try
                 {
@@ -2572,16 +2576,16 @@ namespace AgingTestSystem.Tests
                         }
                         e.Status = DeviceStatus.Completed;
                     }
+                    int[] judged, skipped;
+                    dm.RecordUnloadJudge(new[] { 1 }, true, "", "", out judged, out skipped);
+                    Check("[大扫荡][认领] 首判认领",
+                        judged.Length == 1 && judged[0] == 1 && skipped.Length == 0);
+                    int[] judged2, skipped2;
+                    dm.RecordUnloadJudge(new[] { 1 }, false, "X", "报废", out judged2, out skipped2);
+                    Check("[大扫荡][认领] 重判进skipped（无双判定行）",
+                        judged2.Length == 0 && skipped2.Length == 1 && skipped2[0] == 1);
                 }
                 finally { ResumeCollect(dm); }
-                int[] judged, skipped;
-                dm.RecordUnloadJudge(new[] { 1 }, true, "", "", out judged, out skipped);
-                Check("[大扫荡][认领] 首判认领",
-                    judged.Length == 1 && judged[0] == 1 && skipped.Length == 0);
-                int[] judged2, skipped2;
-                dm.RecordUnloadJudge(new[] { 1 }, false, "X", "报废", out judged2, out skipped2);
-                Check("[大扫荡][认领] 重判进skipped（无双判定行）",
-                    judged2.Length == 0 && skipped2.Length == 1 && skipped2[0] == 1);
             }
             finally { try { dm.StopAll(); } catch { } try { dm.Dispose(); } catch { } }
         }
@@ -2864,6 +2868,266 @@ namespace AgingTestSystem.Tests
                 try { dm.OnBatchDataUpdated -= good; } catch { }
                 try { dm.StopAll(); } catch { } try { dm.Dispose(); } catch { }
             }
+        }
+
+        // =====================================================================
+        // 勾选联动 + 倒计时（2026-12 客户需求：勾选工位自动开真空+电源；
+        // 面板延时/烧屏时间改成倒计时显示）
+        // =====================================================================
+        private static void DeviceManagerSelectionLinkTests()
+        {
+            EnterCleanDir();
+            FakeBarometerReader reader; FakeIoController io; DeviceConfig config;
+            DeviceManager dm = BuildTestManager(out reader, out io, out config);
+            try
+            {
+                // ---------- S20 勾选联动：勾选=开真空+上电，取消=关阀断电 ----------
+                dm.ApplySelectionPower(new[] { 1 }, true);
+                Check("[勾选联动] 勾选后真空阀开", io.ReadOutput(ValveOut(config, 1)));
+                Check("[勾选联动] 勾选后载台上电", io.ReadOutput(PowerOut(config, 1)));
+                Check("[勾选联动] 勾选不动老化状态（仍空闲）",
+                    dm.GetBarometerData(1).Status == DeviceStatus.Idle);
+
+                dm.ApplySelectionPower(new[] { 1 }, false);
+                Check("[勾选联动] 取消勾选后真空阀关", !io.ReadOutput(ValveOut(config, 1)));
+                Check("[勾选联动] 取消勾选后载台断电", !io.ReadOutput(PowerOut(config, 1)));
+
+                // 批量：一次勾选多台（如整行全选）应全部开
+                dm.ApplySelectionPower(new[] { 1, 2, 3 }, true);
+                Check("[勾选联动] 批量勾选多台全部开真空+上电",
+                    io.ReadOutput(ValveOut(config, 1)) && io.ReadOutput(ValveOut(config, 2))
+                    && io.ReadOutput(ValveOut(config, 3))
+                    && io.ReadOutput(PowerOut(config, 1)) && io.ReadOutput(PowerOut(config, 2))
+                    && io.ReadOutput(PowerOut(config, 3)));
+                dm.ApplySelectionPower(new[] { 1, 2, 3 }, false);
+
+                // ---------- S21 已在老化计时中的台：取消勾选不打断（不能中途断电烧屏）----------
+                dm.SetStationRecipe(1, "R1", -3m, null);
+                dm.SetStationDelayTimes(1, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(30));
+                dm.StartTesting(new[] { 1 });
+                reader.SetPressure(1, -4m);   // 到位 → 上电进入老化计时
+                Check("[勾选联动] 1号进入老化计时",
+                    WaitUntil(() => io.ReadOutput(PowerOut(config, 1)), 2500));
+                dm.ApplySelectionPower(new[] { 1 }, false);
+                Check("[勾选联动] 在测台取消勾选不断电（不打断烧屏）",
+                    io.ReadOutput(PowerOut(config, 1)) && io.ReadOutput(ValveOut(config, 1)));
+                Check("[勾选联动] 在测台取消勾选仍在老化中",
+                    dm.GetBarometerData(1).Status == DeviceStatus.Testing);
+                dm.StopTesting(new[] { 1 });
+                Check("[勾选联动] 停止后在测台阀电全关",
+                    !io.ReadOutput(ValveOut(config, 1)) && !io.ReadOutput(PowerOut(config, 1)));
+
+                // ---------- S22 预上电台：点开始作业先断电，等效延时到点后重新上电并起算倒计时 ----------
+                config.PowerCycleIntervalMs = 300;   // 断电窗口 300ms（测试用，真实默认 1000ms）
+                dm.SetStationRecipe(2, "R2", -3m, null);
+                dm.SetStationDelayTimes(2, TimeSpan.Zero, TimeSpan.FromSeconds(30)); // 延时 0 → 等效延时=断电窗口
+                reader.SetPressure(2, -4m);
+                dm.ApplySelectionPower(new[] { 2 }, true);      // 预上电（勾选联动已通电）
+                Check("[勾选联动] 预上电后2号已通电", io.ReadOutput(PowerOut(config, 2)));
+
+                dm.StartTesting(new[] { 2 });
+                Check("[勾选联动] 预上电台点开始先断电（电源关闭）",
+                    !io.ReadOutput(PowerOut(config, 2)));
+                Check("[勾选联动] 预上电台点开始真空阀保持开（客户：工位真空不关闭）",
+                    io.ReadOutput(ValveOut(config, 2)));
+                Check("[勾选联动] 断电窗口内未重新上电",
+                    !io.ReadOutput(PowerOut(config, 2)));
+                Check("[勾选联动] 等效延时到点后重新上电",
+                    WaitUntil(() => io.ReadOutput(PowerOut(config, 2)), 3000));
+                Check("[勾选联动] 重新上电后真空阀仍开着",
+                    io.ReadOutput(ValveOut(config, 2)));
+                Check("[勾选联动] 重新上电后才进老化计时",
+                    dm.GetBarometerData(2).Status == DeviceStatus.Testing);
+                dm.StopTesting(new[] { 2 });
+
+                // ---------- S23 重上电间隔配 0 = 点开始直接计时（客户认可的等价方案）----------
+                config.PowerCycleIntervalMs = 0;
+                dm.SetStationRecipe(3, "R3", -3m, null);
+                dm.SetStationDelayTimes(3, TimeSpan.Zero, TimeSpan.FromSeconds(30));
+                reader.SetPressure(3, -4m);
+                dm.ApplySelectionPower(new[] { 3 }, true);
+                dm.StartTesting(new[] { 3 });
+                Check("[勾选联动] 间隔0=点开始直接上电（不重新上电）",
+                    io.ReadOutput(PowerOut(config, 3)));
+                Check("[勾选联动] 间隔0=点开始直接进老化计时",
+                    WaitUntil(() => dm.GetBarometerData(3).Status == DeviceStatus.Testing, 2000));
+                dm.StopTesting(new[] { 3 });
+                config.PowerCycleIntervalMs = 300;
+
+                // ---------- S24 倒计时下发：老化中烧屏框显示剩余秒数（逐秒递减）----------
+                dm.SetStationRecipe(4, "R4", -3m, null);
+                dm.SetStationDelayTimes(4, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(30));
+                dm.StartTesting(new[] { 4 });
+                reader.SetPressure(4, -4m);
+                Check("[倒计时] 4号上电进入老化",
+                    WaitUntil(() => io.ReadOutput(PowerOut(config, 4)), 2500));
+                BarometerData d4 = dm.GetBarometerData(4);
+                Check("[倒计时] 老化中烧屏剩余秒数有效(0~30)",
+                    d4.BurnInRemainingSeconds >= 0 && d4.BurnInRemainingSeconds <= 30);
+                Check("[倒计时] 剩余秒数随时间递减",
+                    WaitUntil(() => dm.GetBarometerData(4).BurnInRemainingSeconds
+                        < d4.BurnInRemainingSeconds, 3000));
+                Check("[倒计时] 倒计时文本格式 HH:MM:SS",
+                    AgingSequencer.FormatCountdown(3600 * 4 + 60 * 49 + 22) == "04:49:22");
+                Check("[倒计时] 剩余秒数为0显示 00:00:00",
+                    AgingSequencer.FormatCountdown(0) == "00:00:00");
+                Check("[倒计时] 负数按0显示",
+                    AgingSequencer.FormatCountdown(-5) == "00:00:00");
+                dm.StopTesting(new[] { 4 });
+
+                // 未在测的台：两个倒计时字段为 -1（面板回退显示设定值）
+                BarometerData idle = dm.GetBarometerData(1);
+                Check("[倒计时] 未在测台不显示倒计时（-1）",
+                    idle.BurnInRemainingSeconds == -1 && idle.DelayRemainingSeconds == -1);
+
+                // ---------- S25 勾选联动逐台回报（界面据此做"为什么没反应"的反馈）----------
+                // 注：测试配置 TotalBarometers=4，只能用 1~4 号。
+                DeviceManager.SelectionPowerResult rOk =
+                    dm.ApplySelectionPower(new[] { 1 }, true);
+                Check("[勾选联动] 正常勾选回报已应用台",
+                    rOk.Applied != null && rOk.Applied.Length == 1 && rOk.Applied[0] == 1);
+                Check("[勾选联动] 正常勾选无跳过无失败",
+                    rOk.SkippedInTest.Length == 0 && rOk.SkippedDisabled.Length == 0
+                    && rOk.Failed.Length == 0);
+                dm.ApplySelectionPower(new[] { 1 }, false);
+
+                // 在测台取消勾选：回报"因在测被跳过"，界面据此拒绝取消并高亮
+                dm.SetStationRecipe(2, "R2b", -3m, null);
+                dm.SetStationDelayTimes(2, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(30));
+                dm.StartTesting(new[] { 2 });
+                reader.SetPressure(2, -4m);
+                Check("[勾选联动] 2号进入老化计时",
+                    WaitUntil(() => io.ReadOutput(PowerOut(config, 2)), 2500));
+                DeviceManager.SelectionPowerResult rSkip =
+                    dm.ApplySelectionPower(new[] { 2 }, false);
+                Check("[勾选联动] 在测台取消回报跳过台号",
+                    rSkip.SkippedInTest != null && rSkip.SkippedInTest.Length == 1
+                    && rSkip.SkippedInTest[0] == 2);
+                Check("[勾选联动] 在测台跳过时未下发任何输出",
+                    rSkip.Applied.Length == 0 && rSkip.Failed.Length == 0);
+                dm.StopTesting(new[] { 2 });
+
+                // 联动开关关闭：回报"因开关关闭跳过"，与"在测被保护"区分开
+                config.SelectAutoVacuumPower = false;
+                DeviceManager.SelectionPowerResult rOff =
+                    dm.ApplySelectionPower(new[] { 3 }, true);
+                Check("[勾选联动] 开关关闭回报跳过台号",
+                    rOff.SkippedDisabled != null && rOff.SkippedDisabled.Length == 1
+                    && rOff.SkippedDisabled[0] == 3);
+                Check("[勾选联动] 开关关闭时不动输出",
+                    rOff.Applied.Length == 0 && !io.ReadOutput(PowerOut(config, 3)));
+                config.SelectAutoVacuumPower = true;
+
+                // 下发失败：回报失败台，界面据此画红框（不能只闷在日志里）
+                DeviceManager.SelectionPowerResult rFail = null;
+                try
+                {
+                    io.SetThrowOnWrite(true);
+                    rFail = dm.ApplySelectionPower(new[] { 4 }, true);
+                }
+                finally { io.SetThrowOnWrite(false); }
+                Check("[勾选联动] 下发失败回报失败台号",
+                    rFail != null && rFail.Failed != null && rFail.Failed.Length == 1
+                    && rFail.Failed[0] == 4);
+                Check("[勾选联动] 下发失败时不算已应用",
+                    rFail != null && rFail.Applied.Length == 0);
+
+                // ---------- S26 取消勾选与烧屏冲突：按操作员决策执行 ----------
+                // 注：测试配置 TotalBarometers=4，只能用 1~4 号。
+                // 起 4 号在烧屏
+                dm.SetStationRecipe(4, "R4", -3m, null);
+                dm.SetStationDelayTimes(4, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(30));
+                dm.StartTesting(new[] { 4 });
+                reader.SetPressure(4, -4m);
+                Check("[取消冲突] 4号进入老化计时",
+                    WaitUntil(() => io.ReadOutput(PowerOut(config, 4)), 2500));
+
+                // 冲突判定：取消 4 号（在测）与 3 号（空闲）→ 冲突只有 4 号
+                int[] conflicts = dm.GetSelectionCancelConflicts(new[] { 4, 3 });
+                Check("[取消冲突] 冲突台只含在测的那台",
+                    conflicts != null && conflicts.Length == 1 && conflicts[0] == 4);
+
+                // 决策一：跳过烧屏台 → 4号保持原样（仍通电、仍在测），3号照常断电关气
+                DeviceManager.SelectionCancelResult rSkipCancel =
+                    dm.ApplySelectionCancel(new[] { 4, 3 },
+                        AgingSequencer.SelectionCancelChoice.SkipInTest);
+                Check("[取消冲突] 跳过时在测台保持原样",
+                    rSkipCancel.Skipped != null && rSkipCancel.Skipped.Length == 1
+                    && rSkipCancel.Skipped[0] == 4);
+                Check("[取消冲突] 跳过时在测台仍通电（没被断电）",
+                    io.ReadOutput(PowerOut(config, 4)));
+                Check("[取消冲突] 跳过时其余台已断电关气",
+                    rSkipCancel.PoweredOff != null && rSkipCancel.PoweredOff.Length == 1
+                    && rSkipCancel.PoweredOff[0] == 3 && !io.ReadOutput(PowerOut(config, 3)));
+
+                // 决策二：全部断电关气 → 4号停止烧屏并断电（状态机也一起退，不留软硬分叉）
+                DeviceManager.SelectionCancelResult rStopCancel =
+                    dm.ApplySelectionCancel(new[] { 4 },
+                        AgingSequencer.SelectionCancelChoice.StopAll);
+                Check("[取消冲突] 断电关气时在测台已停止",
+                    rStopCancel.Stopped != null && rStopCancel.Stopped.Length == 1
+                    && rStopCancel.Stopped[0] == 4);
+                Check("[取消冲突] 断电关气后该台不再在测",
+                    !dm.GetTestingDeviceIds().Contains(4));
+                Check("[取消冲突] 断电关气后该台输出已断",
+                    !io.ReadOutput(PowerOut(config, 4)));
+
+                // 断电失败：写失败 → 回报失败，且台仍在测（状态未清，不能变成"以为停了"）
+                dm.SetStationRecipe(1, "R1", -3m, null);
+                dm.SetStationDelayTimes(1, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(30));
+                dm.StartTesting(new[] { 1 });
+                reader.SetPressure(1, -4m);
+                Check("[取消冲突] 1号进入老化计时",
+                    WaitUntil(() => io.ReadOutput(PowerOut(config, 1)), 2500));
+                DeviceManager.SelectionCancelResult rFailCancel = null;
+                try
+                {
+                    io.SetThrowOnWrite(true);
+                    rFailCancel = dm.ApplySelectionCancel(new[] { 1 },
+                        AgingSequencer.SelectionCancelChoice.StopAll);
+                }
+                finally { io.SetThrowOnWrite(false); }
+                Check("[取消冲突] 断电失败回报失败台号",
+                    rFailCancel != null && rFailCancel.Failed != null
+                    && rFailCancel.Failed.Length == 1 && rFailCancel.Failed[0] == 1);
+                Check("[取消冲突] 断电失败后台仍在测（状态未清）",
+                    dm.GetTestingDeviceIds().Contains(1));
+
+                // 联动开关关闭：不动硬件 ⇒ 没有"要不要断电"的冲突，不该弹窗打扰操作员
+                config.SelectAutoVacuumPower = false;
+                Check("[取消冲突] 开关关闭时不报冲突",
+                    dm.GetSelectionCancelConflicts(new[] { 1 }).Length == 0);
+                config.SelectAutoVacuumPower = true;
+                dm.StopTesting(new[] { 1 });
+
+                // ---------- S27 各工位独立时长：到时只关对应工位（客户 Excel 需求）----------
+                // 场景：1号烧屏3秒、2号烧屏30秒；1号到点只能关1号，2号必须继续烧。
+                // 客户口径"1-10工位4H结束、11-20工位8H结束"就是这条的放大版：
+                // 到点只下电关阀对应工位，绝不牵连别的工位。
+                dm.SetStationRecipe(1, "R1", -3m, null);
+                dm.SetStationDelayTimes(1, TimeSpan.Zero, TimeSpan.FromSeconds(3));
+                dm.SetStationRecipe(2, "R2", -3m, null);
+                dm.SetStationDelayTimes(2, TimeSpan.Zero, TimeSpan.FromSeconds(30));
+                reader.SetPressure(1, -4m);
+                reader.SetPressure(2, -4m);
+                dm.StartTesting(new[] { 1, 2 });
+                Check("[逐台到时] 两台都上电进入老化",
+                    WaitUntil(() => io.ReadOutput(PowerOut(config, 1))
+                        && io.ReadOutput(PowerOut(config, 2)), 3000));
+                Check("[逐台到时] 1号到时完成",
+                    WaitUntil(() => !dm.GetTestingStates()[0], 6000));
+                Check("[逐台到时] 1号真空阀已关", !io.ReadOutput(ValveOut(config, 1)));
+                Check("[逐台到时] 1号载台已断电", !io.ReadOutput(PowerOut(config, 1)));
+                Check("[逐台到时] 2号仍在烧屏（没被1号到时牵连）",
+                    dm.GetTestingStates()[1]
+                    && dm.GetBarometerData(2).Status == DeviceStatus.Testing);
+                Check("[逐台到时] 2号载台仍通电", io.ReadOutput(PowerOut(config, 2)));
+                Check("[逐台到时] 2号真空阀仍开", io.ReadOutput(ValveOut(config, 2)));
+                Check("[逐台到时] 2号倒计时仍在走（未归零）",
+                    dm.GetBarometerData(2).BurnInRemainingSeconds > 0);
+                dm.StopTesting(new[] { 2 });
+            }
+            finally { try { dm.StopAll(); } catch { } try { dm.Dispose(); } catch { } }
         }
     }
 }

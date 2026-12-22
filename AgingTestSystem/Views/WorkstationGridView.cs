@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 using AgingTestSystem.Models;
+using AgingTestSystem.Services;
 
 namespace AgingTestSystem.Views
 {
@@ -76,6 +77,12 @@ namespace AgingTestSystem.Views
     /// │          │ 00:00:00  │                        │
     /// │          └────────────┘                        │
     /// └──────────────────────────────────────────────┘
+    /// 【勾选联动反馈高亮（2.1.0 新增）】
+    /// 面板内沿 1px 缩进处画一圈 3px 描边（固定物理像素，不随缩放变小，保证一屏 72 格也看得见）：
+    ///   琥珀色＝台在烧屏中，联动被保护性跳过（没断电）；
+    ///   红色  ＝输出下发失败（硬件状态未变，要查耦合器）。
+    /// 描边画内沿不画外沿：面板间隙只有 2px，画外沿会与邻格描边连成一片看不出是哪台。
+    /// 5 秒后到期不再绘制，由采集刷新（1Hz）重绘时自然擦除（不额外挂定时器）。
     /// 标注说明（括号内为锚定关系）：
     /// - 行1（Y=4,H=20）：编号 NO.1(6,6；LeftMargin=6+TopMargin=6) + 上电/下电块(74,4,45,20；
     ///   左缘对齐 SN 框＋右缘贴真空关左缘 Gap=4，宽两端推导＋Y/H 对齐真空块） + 真空开/关块(123,4,54,20；
@@ -301,6 +308,54 @@ namespace AgingTestSystem.Views
         /// <summary>需要写日志的消息（如行全选动作），由主窗体订阅写入 LOG</summary>
         public event EventHandler<string> OnLog;
 
+        /// <summary>
+        /// 工位勾选状态变化事件（客户 2026-12 需求：勾选即自动开真空+电源）。
+        /// <para>参数 = 发生勾选状态变化的工位编号数组；selected=true 表示"变为已勾选"，
+        /// false 表示"变为未勾选"。</para>
+        /// <para>为什么由控件抛事件而不是主窗体轮询：勾选动作发生在自绘控件内部
+        /// （点选中框/点面板空白/点行全选按钮三条路径），控件是唯一知道变化了哪几台的地方，
+        /// 让主窗体去猜必然漏（行全选一次变 8 台）。</para>
+        /// <para>主窗体收到后转给 DeviceManager 写 IO（开真空+上电 / 关真空+下电）。</para>
+        /// </summary>
+        public event EventHandler<SelectionChangedEventArgs> OnSelectionChanged;
+
+        /// <summary>勾选状态变化事件的参数（变化的工位编号 + 变化后的勾选状态）</summary>
+        public class SelectionChangedEventArgs : EventArgs
+        {
+            /// <summary>发生勾选状态变化的工位编号（1 起）</summary>
+            public int[] DeviceIds { get; set; }
+            /// <summary>true=变为已勾选；false=变为未勾选</summary>
+            public bool Selected { get; set; }
+        }
+
+        /// <summary>
+        /// 工位面板高亮类型（勾选联动反馈用：告诉操作员"是哪台没按你期望动"）。
+        /// <para>为什么要有这个：72 格同屏时，操作员点了某台却看不到反应，
+        /// 第一反应是"软件坏了"。高亮描边把反馈直接画在那台面板上，
+        /// 余光就能定位到，不用在 72 格里找。</para>
+        /// </summary>
+        public enum SelectionHighlightKind
+        {
+            /// <summary>不高亮</summary>
+            None = 0,
+            /// <summary>琥珀色＝保护性跳过（台在烧屏中，联动刻意不动作）</summary>
+            Warning = 1,
+            /// <summary>红色＝执行失败（输出下发没成功，硬件状态未变）</summary>
+            Error = 2
+        }
+
+        /// <summary>
+        /// 高亮描边宽度（物理像素，固定值不随缩放变化）。
+        /// <para>为什么不随缩放：描边的作用是"在一屏 72 格里被余光捕捉到"，
+        /// 小屏上按比例缩会把 3px 压成 1px（几乎看不见），反而丢了反馈。</para>
+        /// </summary>
+        private const int HighlightBorderWidth = 3;
+
+        /// <summary>高亮描边画笔·琥珀色（保护性跳过：台在烧屏中）</summary>
+        private readonly Pen _penHighlightWarning;
+        /// <summary>高亮描边画笔·红色（执行失败：输出没下发成功）</summary>
+        private readonly Pen _penHighlightError;
+
         // （DragScrollThreshold 随拖拽滚动整套删除，见上。）
 
         /// <summary>
@@ -342,6 +397,9 @@ namespace AgingTestSystem.Views
             // （SetDarkMode 里复用它重建，保证颜色与字段永远一致）。
             _brushSetButton = new SolidBrush(_colorSetButton);
             _brushSelectChecked = new SolidBrush(Color.ForestGreen); // 选中✓绿（随全仓绿统一加深，白✓对比度同步提升）
+            // 高亮描边画笔（语义色不跟主题：琥珀=保护性跳过、红=执行失败，两边底色上都看得见）
+            _penHighlightWarning = new Pen(Color.FromArgb(255, 152, 0), HighlightBorderWidth);
+            _penHighlightError = new Pen(Color.Red, HighlightBorderWidth);
             RebuildThemeBrushes();
 
             _toolTip = new ToolTip(components);
@@ -949,8 +1007,55 @@ namespace AgingTestSystem.Views
             {
                 item.IsSelected = selected;
                 Invalidate(GetPanelBounds(deviceId));
+                // 行全选按钮画的是"整行是否全选"，单台勾选态变了它也跟着变，必须一起重画
+                // （否则在测台取消勾选被回滚后，行按钮会显示"取消全选"但实际是部分选中）。
+                InvalidateRowSelectButton(deviceId);
             }
-        }        /// <summary>获取当前选中的设备编号数组</summary>
+        }
+
+        /// <summary>
+        /// 重画某台所属行的行全选按钮（单台勾选态变化时调用）。
+        /// </summary>
+        private void InvalidateRowSelectButton(int deviceId)
+        {
+            if (_columns <= 0) return;
+            int index = deviceId - 1;
+            if (index < 0) return;
+            int row = index / _columns;
+            Invalidate(new Rectangle(
+                ScaledX(_columns * _layout.PanelColumnWidth + 2),
+                ScaledY(row * _layout.GetEffectiveRowHeight() + 2),
+                ScaledX(_layout.RowSelectButtonColumnWidth - 4),
+                ScaledY(_layout.GetEffectiveInnerHeight() - 1)));
+        }
+
+        /// <summary>
+        /// 给指定工位面板加高亮描边（勾选联动反馈：告诉操作员"是哪台没按你期望动"）。
+        /// <para>为什么画在面板上而不是只写状态栏：72 格同屏时，操作员点了某台却看不到反应，
+        /// 第一反应是"软件坏了"。描边直接画在那台面板上，余光就能定位到具体是哪台，
+        /// 不必在 72 格里找；状态栏文字只是补充说明（为什么没动 + 接下来怎么办）。</para>
+        /// <para>为什么描边画在面板内沿：面板之间只有 2px 间隙，画在外沿会与相邻面板的描边连成一片，
+        /// 反而看不出是哪一台；内沿 1px 缩进既醒目又不会越界压邻居。</para>
+        /// <para>为什么高亮会自动消失：到期后由采集刷新（1Hz）重绘时不再画，
+        /// 不额外挂定时器（多一个常驻 Timer 就多一处关窗竞态与释放负担）。</para>
+        /// </summary>
+        /// <param name="deviceIds">要高亮的工位编号</param>
+        /// <param name="kind">高亮类型（琥珀=保护性跳过，红=执行失败）</param>
+        /// <param name="durationMs">高亮持续时长（毫秒），默认 5 秒</param>
+        public void HighlightDevices(int[] deviceIds, SelectionHighlightKind kind, int durationMs = 5000)
+        {
+            if (deviceIds == null || deviceIds.Length == 0) return;
+            DateTime until = DateTime.Now.AddMilliseconds(durationMs);
+            foreach (int id in deviceIds)
+            {
+                if (!_items.TryGetValue(id, out GridItem item)) continue;
+                item.HighlightKind = kind;
+                item.HighlightUntil = until;
+                Invalidate(GetPanelBounds(id));
+            }
+        }
+
+        /// <summary>获取当前选中的设备编号数组</summary>
         public int[] GetSelectedDeviceIds()
         {
             var list = new List<int>();
@@ -975,8 +1080,16 @@ namespace AgingTestSystem.Views
             item.CurrentText = float.IsNaN(data.LoadCurrentA) ? "" : $"{data.LoadCurrentA:0.00} A";
             item.SnText = data.SerialNumber ?? "";
             item.RecipeText = data.RecipeName ?? "";
-            item.DelayTimeText = data.DelayTime.ToString(@"hh\:mm\:ss");
-            item.BurnInTimeText = data.BurnInTime.ToString(@"hh\:mm\:ss");
+            // 时间框改倒计时显示（客户 2026-12 需求：04:00:00 → 03:49:22 这样逐秒递减）。
+            // 倒计时由 DeviceManager 按定格参数算好下发（BurnInRemainingSeconds/DelayRemainingSeconds），
+            // 这里只在"有倒计时"时用它，没倒计时（未在测试/不限时长）回退显示原来的设定值，
+            // 这样空闲工位仍能一眼看到"这台配了多久烧屏"。
+            item.DelayTimeText = data.DelayRemainingSeconds >= 0
+                ? AgingSequencer.FormatCountdown(data.DelayRemainingSeconds)
+                : data.DelayTime.ToString(@"hh\:mm\:ss");
+            item.BurnInTimeText = data.BurnInRemainingSeconds >= 0
+                ? AgingSequencer.FormatCountdown(data.BurnInRemainingSeconds)
+                : data.BurnInTime.ToString(@"hh\:mm\:ss");
 
             // IO 输出状态：OutputStatus[0]=真空电磁阀，OutputStatus[1]=载台上电
             bool vacuumOpen = data.OutputStatus != null && data.OutputStatus.Length >= 1 && data.OutputStatus[0];
@@ -1164,6 +1277,19 @@ namespace AgingTestSystem.Views
                     g.FillRectangle(_brushSelectUnchecked, rcSelect);
                     g.DrawRectangle(_penBorder, rcSelect);
                 }
+            }
+
+            // 高亮描边（勾选联动反馈）：画在面板内沿 1px 处（外沿会与邻格描边连成一片看不出是哪台）。
+            // 到期后不再画，由采集刷新（1Hz）重绘时自然擦除——不额外挂定时器。
+            if (item.HighlightKind != SelectionHighlightKind.None && item.HighlightUntil > DateTime.Now)
+            {
+                Pen hp = item.HighlightKind == SelectionHighlightKind.Error
+                    ? _penHighlightError : _penHighlightWarning;
+                int inset = Math.Max(1, ScaledX(1));
+                int pw = ScaledX(_layout.PanelInnerWidth);
+                int ph = ScaledY(_layout.GetEffectiveInnerHeight());
+                g.DrawRectangle(hp, panelLeft + inset, panelTop + inset,
+                    pw - inset * 2, ph - inset * 2);
             }
         }
 
@@ -1449,6 +1575,10 @@ namespace AgingTestSystem.Views
             {
                 item.IsSelected = !item.IsSelected;
                 Invalidate(GetPanelBounds(deviceId));
+                // 勾选联动（客户 2026-12 需求）：通知主窗体这台的勾选状态变了，
+                // 由主窗体转 DeviceManager 写 IO（勾选=开真空+上电，取消=关真空+下电）。
+                OnSelectionChanged?.Invoke(this,
+                    new SelectionChangedEventArgs { DeviceIds = new[] { deviceId }, Selected = item.IsSelected });
             }
         }
 
@@ -1460,16 +1590,26 @@ namespace AgingTestSystem.Views
             bool allSelected = IsRowAllSelected(row);
 
             bool newState = !allSelected;
+            var changed = new List<int>();
             for (int d = startDeviceId; d <= endDeviceId; d++)
             {
-                if (_items.TryGetValue(d, out GridItem item))
+                if (_items.TryGetValue(d, out GridItem item) && item.IsSelected != newState)
                 {
                     item.IsSelected = newState;
+                    changed.Add(d);
                 }
             }
             Invalidate();
 
             OnLog?.Invoke(this, $"第 {row + 1} 行 {(newState ? "全选" : "取消全选")}（设备 {startDeviceId}-{endDeviceId}）");
+
+            // 勾选联动（客户 2026-12 需求）：整行状态翻转后通知主窗体。
+            // 只报"状态真的变了"的那些台：没变的不必重写 IO（省 72 次网络往返）。
+            if (changed.Count > 0)
+            {
+                OnSelectionChanged?.Invoke(this,
+                    new SelectionChangedEventArgs { DeviceIds = changed.ToArray(), Selected = newState });
+            }
         }
 
         /// <summary>该行是否全部工位都被选中</summary>
@@ -1604,6 +1744,13 @@ namespace AgingTestSystem.Views
             public string VacuumText = "真空关";
             public Color BackColor = Color.White;
             public bool IsSelected;
+            /// <summary>
+            /// 高亮类型（勾选联动反馈：琥珀=台在烧屏被保护性跳过，红=输出下发失败）。
+            /// 由 HighlightDevices 设置，到期后不再绘制（采集刷新时自然擦除）。
+            /// </summary>
+            public SelectionHighlightKind HighlightKind = SelectionHighlightKind.None;
+            /// <summary>高亮到期时刻（到期即不再画）</summary>
+            public DateTime HighlightUntil = DateTime.MinValue;
         }
     }
 }

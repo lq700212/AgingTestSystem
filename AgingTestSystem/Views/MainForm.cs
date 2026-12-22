@@ -44,8 +44,18 @@ namespace AgingTestSystem.Views
     /// │                              │ [下料判定（选中台）]    │
     /// │                              │ [全部停止（急停）]      │
     /// ├──────────────────────────────┴──────────────────────────┤
-    /// │ 状态栏：设备数量: 72 | 采集间隔: 1000ms | 测试中: n | 在线: n/72 | 扫码枪 | 当前时间 │
+    /// │ 状态栏：[临时提示] 设备数量: 72 | 采集间隔: 1000ms | 测试中: n | 在线: n/72 | 扫码枪 | 当前时间 │
     /// └─────────────────────────────────────────────────────────┘
+    ///
+    /// 【勾选联动的现场反馈（2.1.0）】
+    /// 勾选联动不生效时（台在烧屏被保护 / 联动开关被关 / 输出下发失败），
+    /// 界面必须让操作员一眼看出"是哪台、为什么"，否则会被当成软件坏了：
+    ///   ① 工位面板画高亮描边（琥珀=在测被保护、红=下发失败），5 秒后自动消失；
+    ///   ② 状态栏最前显示一句话提示（6 秒后自动清除），写清正确操作路径；
+    ///   ③ 【取消勾选且里面有正在烧屏的台】→ 弹决策窗让操作员选：
+    ///      【跳过烧屏台】保持原样（继续烧屏、保持勾选）／【全部断电关气】停烧屏并断电。
+    ///      默认焦点落在"跳过"上（顺手回车不会中断正在烧的屏）；
+    ///      关窗＝跳过（不替操作员做危险决定）。
     /// </summary>
     /// <remarks>
     /// 基类写完整路径（Sunny.UI.UIForm）：含中文注释的文件在某些 VS 设计器编码识别下会
@@ -164,6 +174,20 @@ namespace AgingTestSystem.Views
         private const int MaxLogTextLength = 100_000;
         /// <summary>日志裁剪后保留的字符数（保留最近一半内容）</summary>
         private const int LogTrimKeepLength = MaxLogTextLength / 2;
+
+        /// <summary>
+        /// 状态栏临时提示的显示时长（毫秒）。
+        /// <para>为什么要有这个提示：勾选联动不生效时（台在烧屏被保护 / 联动开关被关 / 输出下发失败），
+        /// 操作员看到"点了没反应"第一反应是软件坏了。提示要够读完一句话（6 秒），
+        /// 又不能一直占着状态栏（下一条正常状态会被顶掉）。</para>
+        /// </summary>
+        private const int StatusHintDurationMs = 6000;
+
+        /// <summary>状态栏临时提示标签（懒建：只在真需要提示时才挂上，不占常态状态栏空间）</summary>
+        private ToolStripStatusLabel _statusHintLabel;
+
+        /// <summary>状态栏提示自动清除定时器（挂 components 随窗体释放；Tick 入口自查关窗竞态）</summary>
+        private System.Windows.Forms.Timer _statusHintTimer;
 
         /// <summary>
         /// 初始化主窗体
@@ -1241,6 +1265,18 @@ namespace AgingTestSystem.Views
                 config.UsePowerMeter = usePower;
             }
 
+            // 勾选联动（2026-12 客户需求）：勾选工位自动开真空+电源，取消勾选关阀断电。
+            // 缺省 true＝按客户当前要求预置；关掉后勾选只作批量选择用、不动硬件。
+            if (bool.TryParse(System.Configuration.ConfigurationManager.AppSettings["SelectAutoVacuumPower"], out bool selectAutoPower))
+            {
+                config.SelectAutoVacuumPower = selectAutoPower;
+            }
+            // 开始作业时预上电台"断电后重新上电"的等待毫秒数；0=点开始直接计时（客户认可的等价方案）。
+            if (int.TryParse(System.Configuration.ConfigurationManager.AppSettings["PowerCycleIntervalMs"], out int powerCycleMs))
+            {
+                config.PowerCycleIntervalMs = Math.Max(0, powerCycleMs);
+            }
+
             // MES 对接（机器级：开关/URL/超时/鉴权/重试；触发器/映射/静态字段跟项目，
             // 由下面的 ApplyOverlay 从 Policy.json 覆盖——非法字符串同样兜底缺省）。
             if (bool.TryParse(System.Configuration.ConfigurationManager.AppSettings["MesEnabled"], out bool mesEnabled))
@@ -1628,6 +1664,9 @@ namespace AgingTestSystem.Views
             // 点哪台开哪台设置窗（不看选中集）；行全选等内部动作转 LOG（具名方法，可退订）
             _gridView.OnSetClicked += Panel_OnSetClicked;
             _gridView.OnLog += GridView_OnLog;
+            // 勾选联动（客户 2026-12 需求）：勾选工位自动开真空+电源，取消勾选关真空+下电。
+            // 由网格抛事件（网格是唯一知道"哪几台的勾选状态变了"的地方），这里转设备管理器写 IO。
+            _gridView.OnSelectionChanged += GridView_OnSelectionChanged;
 
             scrollContainer.Controls.Add(_gridView);
             splitContainerMain.Panel1.Controls.Add(scrollContainer);
@@ -4479,6 +4518,7 @@ namespace AgingTestSystem.Views
             {
                 _gridView.OnSetClicked -= Panel_OnSetClicked;
                 _gridView.OnLog -= GridView_OnLog;
+                _gridView.OnSelectionChanged -= GridView_OnSelectionChanged;
             }
         }
 
@@ -4488,6 +4528,234 @@ namespace AgingTestSystem.Views
         private void GridView_OnLog(object sender, string message)
         {
             WriteLog(message);
+        }
+
+        /// <summary>
+        /// 工位勾选状态变化 → 设备管理器写 IO（客户 2026-12 需求：勾选联动）。
+        /// <para>做什么：勾上工位 → 开真空+上电（产品测试用）；取消勾选 → 关真空+下电。
+        /// 开关关闭时什么都不做（勾选只作批量选择用，不动硬件）。</para>
+        /// <para>为什么 IO 写在设备管理器而不是这里：输出点编号规则（真空阀=TotalInputs+台号，
+        /// 载台电=TotalInputs+TotalBarometers+台号）只有设备管理器清楚，
+        /// 主窗体不该自己拼点号（拼错就是往别的台下发指令）。</para>
+        /// <para>为什么不弹模态提示框：勾选是高频动作，普通情况下的"没动作"用
+        /// "面板高亮描边 + 状态栏一句话"反馈即可，不挡画面也能说清原因。</para>
+        /// <para>【例外：取消勾选且其中有正在烧屏的台 → 必须弹窗让操作员决策】。
+        /// 取消勾选的常规语义是"这台不测了 → 关气断电"，可碰上正在烧的屏就直接断电，
+        /// 等于把产品中途断电烧坏（事故）；静默跳过又会被当成"软件没反应"。
+        /// 所以这两种后果必须由操作员自己选（全部断电关气 / 跳过烧屏台），
+        /// 见 <see cref="HandleSelectionCancelWithDecision"/>。</para>
+        /// </summary>
+        private void GridView_OnSelectionChanged(object sender, WorkstationGridView.SelectionChangedEventArgs e)
+        {
+            if (_mainClosing || this.IsDisposed || this.Disposing) return;
+            if (e == null || e.DeviceIds == null || e.DeviceIds.Length == 0) return;
+
+            // 【取消勾选且含正在烧屏的台】→ 弹窗让操作员决策（断电关气 / 跳过），
+            // 决策后由设备管理器按选择执行（停止烧屏要连状态机一起停，不能只写 IO）。
+            if (!e.Selected)
+            {
+                int[] conflicts = _deviceManager.GetSelectionCancelConflicts(e.DeviceIds);
+                if (conflicts != null && conflicts.Length > 0)
+                {
+                    HandleSelectionCancelWithDecision(e.DeviceIds, conflicts);
+                    return;
+                }
+            }
+
+            // 联动开关的判定在设备管理器里（单一出处：它才知道台是否在测）；
+            // 这里不做重复判断，避免两边口径不一致。
+            DeviceManager.SelectionPowerResult result =
+                _deviceManager.ApplySelectionPower(e.DeviceIds, e.Selected);
+            if (result == null) return;
+
+            // 兜底：万一仍有在测台被联动跳过（正常路径已在上面弹窗处理），
+            // 保持勾选——否则该台从选中集消失，【停止运行】再也停不到它。
+            if (!e.Selected && result.SkippedInTest != null && result.SkippedInTest.Length > 0)
+            {
+                foreach (int id in result.SkippedInTest)
+                {
+                    _gridView.SetSelected(id, true);
+                }
+            }
+
+            // 反馈优先级：下发失败 > 在测被保护 > 联动开关关闭（失败最需要立刻看到）。
+            if (result.Failed != null && result.Failed.Length > 0)
+            {
+                _gridView.HighlightDevices(result.Failed, WorkstationGridView.SelectionHighlightKind.Error);
+                ShowStatusHint(
+                    AgingSequencer.BuildSelectionPowerHint(result.Failed,
+                        AgingSequencer.SelectionPowerDecision.Failed, e.Selected),
+                    Color.Red);
+                WriteLog($"[勾选联动] 台{string.Join(",", result.Failed)} 输出下发失败（面板已标红）");
+            }
+            else if (result.SkippedInTest != null && result.SkippedInTest.Length > 0)
+            {
+                _gridView.HighlightDevices(result.SkippedInTest,
+                    WorkstationGridView.SelectionHighlightKind.Warning);
+                ShowStatusHint(
+                    AgingSequencer.BuildSelectionPowerHint(result.SkippedInTest,
+                        AgingSequencer.SelectionPowerDecision.SkipInTest, e.Selected),
+                    Color.DarkOrange);
+                WriteLog($"[勾选联动] 台{string.Join(",", result.SkippedInTest)} 在老化计时中，联动已跳过（未断电）");
+            }
+            else if (result.SkippedDisabled != null && result.SkippedDisabled.Length > 0)
+            {
+                _gridView.HighlightDevices(result.SkippedDisabled,
+                    WorkstationGridView.SelectionHighlightKind.Warning);
+                ShowStatusHint(
+                    AgingSequencer.BuildSelectionPowerHint(result.SkippedDisabled,
+                        AgingSequencer.SelectionPowerDecision.SkipDisabled, e.Selected),
+                    Color.Gray);
+                WriteLog("[勾选联动] 联动开关已关闭，本次未下发任何输出");
+            }
+        }
+
+        /// <summary>
+        /// 取消勾选时遇到"正在烧屏"的台 → 弹窗让操作员决策，再按决策执行并反馈。
+        /// <para>【两种决策】跳过烧屏台：这台保持原样（继续烧屏、保持勾选、不断电），
+        /// 其余被取消的台照常关气断电；全部断电关气：这台停止烧屏并断电（本次不判完成）。
+        /// 两者都是操作员明确选出来的，所以无论选哪个都要把结果说清楚（哪台做了什么）。</para>
+        /// <para>【为什么跳过的台要回滚勾选】："保持原样"不只是输出不变，
+        /// 勾选框也得回到勾上态——否则操作员看到"勾选取消了、电还通着"，
+        /// 又会以为软件没反应；而且该台留在选中集里，【停止运行】才停得到它。</para>
+        /// <para>【为什么断电失败也要回滚勾选】：写失败时台仍在烧屏（状态机没清），
+        /// 勾选若留在取消态，这台既没停掉、又不在选中集里，流程直接断掉。</para>
+        /// </summary>
+        private void HandleSelectionCancelWithDecision(int[] cancelIds, int[] conflicts)
+        {
+            AgingSequencer.SelectionCancelChoice choice =
+                AgingTestSystem.Dialogs.SelectionCancelConflictForm.ShowConflict(this, conflicts);
+
+            // 关窗竞态自查：弹窗期间主窗可能被程序关闭，此时不该再写 IO（关窗路径会自己 StopAll）
+            if (_mainClosing || this.IsDisposed || this.Disposing) return;
+
+            DeviceManager.SelectionCancelResult result =
+                _deviceManager.ApplySelectionCancel(cancelIds, choice);
+            if (result == null) return;
+
+            // 跳过 / 失败的台：回滚成"仍勾选"（见方法注释）
+            if (result.Skipped != null)
+            {
+                foreach (int id in result.Skipped) _gridView.SetSelected(id, true);
+            }
+            if (result.Failed != null)
+            {
+                foreach (int id in result.Failed) _gridView.SetSelected(id, true);
+            }
+
+            // 反馈优先级：失败 > 跳过 > 已停止（失败最需要立刻看到）
+            if (result.Failed != null && result.Failed.Length > 0)
+            {
+                _gridView.HighlightDevices(result.Failed, WorkstationGridView.SelectionHighlightKind.Error);
+                ShowStatusHint(
+                    AgingSequencer.BuildSelectionCancelConflictHint(result.Stopped, result.Skipped, result.Failed),
+                    Color.Red);
+                WriteLog($"[勾选联动] 台{string.Join(",", result.Failed)} 断电关气失败，仍在烧屏（已保持勾选）");
+                // 失败需要人工介入（查耦合器），用弹窗确保被看见；只此一处用模态，其余一律不挡画面
+                Sunny.UI.UIMessageBox.Show(
+                    "断电关气下发失败：\n\n" +
+                    AgingSequencer.FormatStationIds(result.Failed) + "仍在烧屏，输出未变。\n\n" +
+                    "请检查耦合器连接后重试（该台已保持勾选，可用【停止运行】重试）。",
+                    "断电失败", Sunny.UI.UIStyle.Red, Sunny.UI.UIMessageBoxButtons.OK, true, 0);
+            }
+            else if (result.Skipped != null && result.Skipped.Length > 0)
+            {
+                _gridView.HighlightDevices(result.Skipped, WorkstationGridView.SelectionHighlightKind.Warning);
+                ShowStatusHint(
+                    AgingSequencer.BuildSelectionCancelConflictHint(result.Stopped, result.Skipped, result.Failed),
+                    Color.DarkOrange);
+                WriteLog($"[勾选联动] 台{string.Join(",", result.Skipped)} 在烧屏，按操作员选择保持原样（未断电）");
+            }
+            else if (result.Stopped != null && result.Stopped.Length > 0)
+            {
+                ShowStatusHint(
+                    AgingSequencer.BuildSelectionCancelConflictHint(result.Stopped, result.Skipped, result.Failed),
+                    Color.DarkOrange);
+                WriteLog($"[勾选联动] 台{string.Join(",", result.Stopped)} 按操作员选择停止烧屏并断电关气");
+            }
+
+            // 其余被取消的台：断电失败 / 联动开关关闭 / 恰好在测（竞态兜底）分别反馈
+            if (result.FailedOthers != null && result.FailedOthers.Length > 0)
+            {
+                _gridView.HighlightDevices(result.FailedOthers, WorkstationGridView.SelectionHighlightKind.Error);
+                ShowStatusHint(
+                    AgingSequencer.BuildSelectionPowerHint(result.FailedOthers,
+                        AgingSequencer.SelectionPowerDecision.Failed, true),
+                    Color.Red);
+                WriteLog($"[勾选联动] 台{string.Join(",", result.FailedOthers)} 断电关气下发失败（面板已标红）");
+            }
+            else if (result.SkippedInTest != null && result.SkippedInTest.Length > 0)
+            {
+                _gridView.HighlightDevices(result.SkippedInTest,
+                    WorkstationGridView.SelectionHighlightKind.Warning);
+                ShowStatusHint(
+                    AgingSequencer.BuildSelectionPowerHint(result.SkippedInTest,
+                        AgingSequencer.SelectionPowerDecision.SkipInTest, true),
+                    Color.DarkOrange);
+            }
+            else if (result.Disabled != null && result.Disabled.Length > 0)
+            {
+                _gridView.HighlightDevices(result.Disabled,
+                    WorkstationGridView.SelectionHighlightKind.Warning);
+                ShowStatusHint(
+                    AgingSequencer.BuildSelectionPowerHint(result.Disabled,
+                        AgingSequencer.SelectionPowerDecision.SkipDisabled, true),
+                    Color.Gray);
+                WriteLog("[勾选联动] 联动开关已关闭，本次未下发任何输出");
+            }
+        }
+
+        /// <summary>
+        /// 状态栏临时提示（勾选联动等"为什么不动作"的现场反馈）。
+        /// <para>为什么放状态栏最前面：状态栏宽度不够时靠右的标签先被裁掉，
+        /// 提示必须优先可见（它是给操作员的即时反馈，不是装饰）。</para>
+        /// <para>为什么不写日志代替提示：日志要主动去翻才看得到，状态栏是常驻视线内。</para>
+        /// </summary>
+        /// <param name="text">提示文字（空串则忽略）</param>
+        /// <param name="color">提示颜色（红=失败、橙=被保护跳过、灰=配置态跳过）</param>
+        private void ShowStatusHint(string text, Color color)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            if (_mainClosing || this.IsDisposed || this.Disposing) return;
+
+            if (_statusHintLabel == null)
+            {
+                _statusHintLabel = new ToolStripStatusLabel();
+                _statusHintLabel.Name = "statusHintLabel";
+                // 插最前：宽度不够时靠右的先被裁，提示要优先可见
+                statusStripMain.Items.Insert(0, _statusHintLabel);
+            }
+            _statusHintLabel.Text = text;
+            _statusHintLabel.ForeColor = color;
+            _statusHintLabel.Visible = true;
+
+            if (_statusHintTimer == null)
+            {
+                // 挂 components 容器随窗体自动释放（不手动 Dispose，避免释放顺序坑）
+                _statusHintTimer = new System.Windows.Forms.Timer(components);
+                _statusHintTimer.Interval = StatusHintDurationMs;
+                _statusHintTimer.Tick += StatusHintTimer_Tick;
+            }
+            _statusHintTimer.Stop();
+            _statusHintTimer.Start();
+        }
+
+        /// <summary>
+        /// 状态栏提示到点清除（关窗竞态自查：关窗瞬间可能还排着一次 Tick）。
+        /// </summary>
+        private void StatusHintTimer_Tick(object sender, EventArgs e)
+        {
+            if (_mainClosing || this.IsDisposed || this.Disposing)
+            {
+                if (_statusHintTimer != null) _statusHintTimer.Stop();
+                return;
+            }
+            _statusHintTimer.Stop();
+            if (_statusHintLabel != null && !_statusHintLabel.IsDisposed)
+            {
+                _statusHintLabel.Text = "";
+                _statusHintLabel.Visible = false;
+            }
         }
     }
 }
