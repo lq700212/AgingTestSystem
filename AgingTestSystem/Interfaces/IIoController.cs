@@ -81,14 +81,29 @@ namespace AgingTestSystem.Interfaces
         /// <param name="outputId">输出点内部编号（TotalInputs+1 ~ TotalInputs+TotalOutputs，默认 73 ~ 216）
         /// 73~144 对应 Y000~Y107(真空电磁阀), 145~216 对应 Y110~Y217(载台上电)</param>
         /// <param name="state">输出状态，true为导通(PNP输出+24V驱动继电器)，false为断开</param>
-        void WriteOutput(int outputId, bool state);
+        /// <returns>true=写入成功；false=写失败（未连接/点号非法/读写超时或异常，此时该点保持原状）</returns>
+        /// <remarks>
+        /// 【为什么必须返回成功标志（V2.1.3 血泪）】
+        /// 本接口以前返回 void，而生产实现（ModbusTcpIoController）在未连接/读写异常时
+        /// 只"标记断开 + 抛 OnError 事件"，**并不向上抛异常**。于是上层所有
+        /// "try { WriteOutput(...) } catch { 回滚状态机 / 记失败事件 }" 的写法
+        /// **永远进不了 catch**：写失败被当成写成功。
+        /// 后果是安全事故级的"假完成"——耦合器掉线时，到时工位照记 PASS 完成、
+        /// 清状态机、上报 MES，而硬件其实还带电、阀还开着，且现场没有任何失败日志。
+        /// 改为返回 bool 后，调用方可以真正区分"写成功"与"写失败"，
+        /// 写失败一律走"保持在测 + 记失败事件"的口径。
+        /// 【兼容性】返回类型从 void 改为 bool 不影响既有调用点（忽略返回值是合法的），
+        /// 所以不需要改任何调用方也能编译；但**新增调用点请务必检查返回值**。
+        /// </remarks>
+        bool WriteOutput(int outputId, bool state);
 
         /// <summary>
         /// 批量写入输出点状态
         /// </summary>
         /// <param name="outputIds">输出点编号数组</param>
         /// <param name="states">输出状态数组，与outputIds一一对应</param>
-        void WriteOutputs(int[] outputIds, bool[] states);
+        /// <returns>true=全部写入成功；false=至少一个点写失败（失败的点保持原状）</returns>
+        bool WriteOutputs(int[] outputIds, bool[] states);
 
         /// <summary>
         /// 按寄存器分组批量写输出点（一次读-改-写覆盖同一寄存器里的多个点）

@@ -383,8 +383,45 @@ namespace AgingTestSystem.Dialogs
                 txtState.Text = GetStateText(data);
             }
 
-            // 1) 优先回填该工位上次保存的配置缓存
+            // 1) 优先回填**内存**里的工位设置（唯一事实源）
+            // 【V2.1.3】以前只读磁盘缓存 → 内存里刚下发/刚绑定/刚回灌的值会被磁盘旧值盖住
+            // （扫码枪绑定的 SN、分组下发的烧屏时长），操作员看到与面板不一致的旧值，
+            // 随手一点【保存】就把新值改回旧值（"设了不生效"就是这么来的）。
+            // 内存优先、缓存兜底；极限温度只有缓存里有（内存模型无此字段），仍从缓存取。
+            StationInfo memInfo = _deviceManager != null ? _deviceManager.GetStationInfo(_deviceId) : null;
             StationCacheEntry cached = StationSettingsCache.Get(_deviceId);
+            bool memHasSetting = memInfo != null
+                && (!string.IsNullOrEmpty(memInfo.RecipeName)
+                    || memInfo.DelayTime.HasValue
+                    || memInfo.BurnInTime.HasValue
+                    || !string.IsNullOrEmpty(memInfo.SerialNumber));
+            if (memHasSetting)
+            {
+                txtSN.Text = !string.IsNullOrEmpty(memInfo.SerialNumber)
+                    ? memInfo.SerialNumber
+                    : (cached != null ? cached.SerialNumber : "");
+                SelectRecipe(memInfo.RecipeName);
+                SetTimeInputs(nudDelayHours, nudDelayMinutes, nudDelaySeconds,
+                    memInfo.DelayTime ?? TimeSpan.Zero);
+                SetTimeInputs(nudBurnInHours, nudBurnInMinutes, nudBurnInSeconds,
+                    memInfo.BurnInTime ?? TimeSpan.Zero);
+                nudTemp.Value = Math.Max(nudTemp.Minimum,
+                    Math.Min(nudTemp.Maximum, cached != null ? cached.LimitTemperature : 0m));
+                // 负压/显示模式：内存有就用内存的；没有则按配方 → 全局（框里永远是实数）
+                decimal memPressure = memInfo.RecipeNegativePressure ?? 0m;
+                if (memPressure == 0m)
+                {
+                    RecipeConfig memHit = FindRecipe(memInfo.RecipeName);
+                    memPressure = memHit != null ? memHit.NegativePressure
+                        : (_config != null ? _config.AlarmPressureThresholdKPa : 0m);
+                }
+                nudPressure.Value = Math.Max(nudPressure.Minimum,
+                    Math.Min(nudPressure.Maximum, memPressure));
+                FillDisplayModes(memInfo.DisplayMode ?? "", true);
+                return;
+            }
+
+            // 2) 内存没有 → 回填该工位上次保存的配置缓存
             if (cached != null)
             {
                 txtSN.Text = cached.SerialNumber;

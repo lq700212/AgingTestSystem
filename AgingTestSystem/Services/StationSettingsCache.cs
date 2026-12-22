@@ -123,6 +123,30 @@ namespace AgingTestSystem.Services
         }
 
         /// <summary>
+        /// 批量保存多个工位的配置缓存（**一次写盘**）。
+        /// 【为什么需要】分组批量设置一次要写 N 个工位，逐个调 Save = N 次整文件落盘
+        /// （72 台 = 72 次原子写），现场会明显卡；批量口一次写完。
+        /// </summary>
+        /// <param name="entries">要保存的条目集合（null/非法 DeviceId 的自动跳过）</param>
+        public static void SaveMany(IEnumerable<StationCacheEntry> entries)
+        {
+            if (entries == null) return;
+            var list = new List<StationCacheEntry>();
+            foreach (StationCacheEntry entry in entries)
+            {
+                if (entry != null && entry.DeviceId > 0) list.Add(entry);
+            }
+            if (list.Count == 0) return;
+
+            lock (_lock)
+            {
+                EnsureLoaded();
+                foreach (StationCacheEntry entry in list) _cache[entry.DeviceId] = Clone(entry);
+                WriteToFile();
+            }
+        }
+
+        /// <summary>
         /// 重新从"当前项目"文件加载内存缓存（项目切换后调用）。
         /// 【为什么需要】_cache 是静态内存，第一次 Get/Save 时从"当时的项目目录"
         /// 一次性装入；切换项目只是改了 ActiveProject 指针（路径变了），内存还是

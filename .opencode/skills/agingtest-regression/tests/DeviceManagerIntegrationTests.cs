@@ -212,31 +212,45 @@ namespace AgingTestSystem.Tests
                 lock (_lock) { _inputOverride = inputs == null ? null : (bool[])inputs.Clone(); }
             }
 
-            public void WriteOutput(int outputId, bool state)
+            /// <summary>
+            /// 写单个输出点。
+            /// <para>【V2.1.3 语义对齐】真实实现（ModbusTcpIoController）在未连接/读写异常时
+            /// **不抛异常**，只"标记断开 + OnError 事件"，并通过返回值告知失败。
+            /// 本 Fake 以前一律抛异常，导致上层"写失败 → 回滚/记失败"的口径
+            /// 只在测试里成立、生产里永不触发（假绿）。现在两种模式都支持：
+            /// _throwOnWrite=true → 抛异常（测 catch 路径）；
+            /// _failOnWrite=true → 不抛、返回 false（**生产语义**，测"写失败不假完成"）。</para>
+            /// </summary>
+            public bool WriteOutput(int outputId, bool state)
             {
                 lock (_lock)
                 {
                     _attempted.Add(outputId);   // 先记尝试（含抛异常的），供"下发过"断言
                     if (_throwOnWrite) throw new InvalidOperationException("Fake IO 写失败注入");
+                    if (_failOnWrite || _failOnWriteIds.Contains(outputId)) return false;   // 生产语义：写失败（点保持原状）
                     if (outputId >= 1 && outputId <= _outputs.Length)
                     {
                         _outputs[outputId - 1] = state;
                         if (state) _everOn.Add(outputId);
                     }
+                    return true;
                 }
             }
 
-            public void WriteOutputs(int[] outputIds, bool[] states)
+            public bool WriteOutputs(int[] outputIds, bool[] states)
             {
+                if (outputIds == null || states == null) return false;
+                bool allOk = true;
                 for (int i = 0; i < outputIds.Length && i < states.Length; i++)
                 {
-                    WriteOutput(outputIds[i], states[i]);
+                    if (!WriteOutput(outputIds[i], states[i])) allOk = false;
                 }
+                return allOk;
             }
 
             /// <summary>
             /// 按寄存器分组批量写（Fake 版：逐点写，模拟真实实现的"整批失败"注入语义）：
-            /// _throwOnWrite=true 时整批判失败（真实实现按寄存器失败，
+            /// 写失败时该点判 false（真实实现按寄存器失败，
             /// 耦合器掉线时本来就是整片失败，这个粒度对得上）。
             /// </summary>
             public bool[] WriteOutputsGrouped(int[] outputIds, bool[] states)
@@ -252,8 +266,8 @@ namespace AgingTestSystem.Tests
                 {
                     try
                     {
-                        WriteOutput(outputIds[i], states[i]);
-                        result[i] = true;
+                        // 【V2.1.3】用返回值判定（写失败不抛异常，只返回 false）
+                        result[i] = WriteOutput(outputIds[i], states[i]);
                     }
                     catch
                     {
@@ -286,12 +300,39 @@ namespace AgingTestSystem.Tests
             }
 
             private bool _throwOnWrite;
+            private bool _failOnWrite;
+            private readonly HashSet<int> _failOnWriteIds = new HashSet<int>();
             private readonly List<int> _attempted = new List<int>();
 
             /// <summary>写失败注入开关（模拟耦合器掉线瞬间的下发抛异常；默认关）</summary>
             public void SetThrowOnWrite(bool on)
             {
                 lock (_lock) { _throwOnWrite = on; }
+            }
+
+            /// <summary>
+            /// 写失败注入开关（**生产语义**：写失败不抛异常，只返回 false）。
+            /// 【V2.1.3】测"写失败不假完成/写失败要回滚"这类安全属性必须用这个，
+            /// 用 SetThrowOnWrite 会在生产里永不成立（真实实现吞异常）。
+            /// </summary>
+            public void SetFailOnWrite(bool on)
+            {
+                lock (_lock) { _failOnWrite = on; }
+            }
+
+            /// <summary>
+            /// 只让指定输出点写失败（其余照常写成功）——模拟"单个通道坏/接触不良"。
+            /// 用于精确测"上电写失败但开阀成功"这种混合场景（整批失败测不出来）。
+            /// </summary>
+            public void SetFailOnWriteFor(int outputId)
+            {
+                lock (_lock) { _failOnWriteIds.Add(outputId); }
+            }
+
+            /// <summary>取消指定点的写失败注入</summary>
+            public void ClearFailOnWriteFor(int outputId)
+            {
+                lock (_lock) { _failOnWriteIds.Remove(outputId); }
             }
 
             /// <summary>是否尝试写过某输出点（含被注入失败吞掉的尝试）</summary>
@@ -1867,7 +1908,9 @@ namespace AgingTestSystem.Tests
             try
             {
                 SweepPowerFailRollback();
+                SweepStartPowerFailRollback();
                 SweepStopWriteBeforeClear();
+                SweepPrePoweredSnapshotRestore();
                 SweepStartupEventOrdering();
                 SweepOfflineIdsAndSummary();
                 SweepScanProgressAndFreshness();
@@ -1932,7 +1975,7 @@ namespace AgingTestSystem.Tests
                 Check("[大扫荡][上电回滚] 开阀",
                     WaitUntil(() => io.ReadOutput(ValveOut(config, 1)), 2000));
                 int pwFailBefore = CountCsvMarker("上电失败");
-                io.SetThrowOnWrite(true);          // 耦合器恰在上电瞬间掉线
+                io.SetFailOnWrite(true);          // 耦合器恰在上电瞬间掉线
                 reader.SetPressure(1, -95m);       // 压力到位 → 下一轮即尝试上电
                 int pwr = PowerOut(config, 1);
                 Check("[大扫荡][上电回滚] 上电被尝试下发",
@@ -1944,16 +1987,132 @@ namespace AgingTestSystem.Tests
                     !io.ReadOutput(pwr) && !io.EverPowerOn(pwr));
                 Check("[大扫荡][上电回滚] 记上电失败事件",
                     WaitUntil(() => CountCsvMarker("上电失败") > pwFailBefore, 2000));
-                io.SetThrowOnWrite(false);         // 耦合器恢复
+                io.SetFailOnWrite(false);         // 耦合器恢复
                 Check("[大扫荡][上电回滚] 恢复后自动补上电",
                     WaitUntil(() => io.ReadOutput(pwr), 3000));
             }
-            finally { try { io.SetThrowOnWrite(false); } catch { } try { dm.StopAll(); } catch { } try { dm.Dispose(); } catch { } }
+            finally { try { io.SetFailOnWrite(false); } catch { } try { dm.StopAll(); } catch { } try { dm.Dispose(); } catch { } }
+        }
+
+        // ---------- S1b 启动即上电写失败（生产语义）→ 回滚，不进老化计时（不假跑/不假PASS） ----------
+        // 【背景】勾选联动已上电的台点【开始运行】走"启动即上电"分支（powerOnAtStart）；
+        // 载台上电写失败必须回滚（清状态机 + 不进 Aging），
+        // 否则这台"从未通电"却跑满烧屏时长、到时记 PASS（假合格流出）。
+        // 【V2.1.3 血泪】这条回滚以前只写在 catch 里，而真实 IO 实现写失败**不抛异常**
+        // （只标记断开 + OnError 事件）→ 生产里回滚永不执行，测试却是绿的（假绿）。
+        // 所以本用例用"写失败返回 false"（生产语义）注入，并只让载台电失败（阀写成功），
+        // 精确命中"上电失败"分支（整批失败测不出这个分支）。
+        private static void SweepStartPowerFailRollback()
+        {
+            FakeBarometerReader reader; FakeIoController io; DeviceConfig config;
+            DeviceManager dm = BuildTestManager(out reader, out io, out config);
+            try
+            {
+                // 延时=0 → 启动即阀电同开（powerOnAtStart 分支）
+                dm.SetStationDelayTimes(1, TimeSpan.Zero, TimeSpan.FromSeconds(60));
+                int pwr = PowerOut(config, 1);
+                io.SetFailOnWriteFor(pwr);       // 只有载台电写失败（开阀照常成功）
+                dm.StartTesting(new[] { 1 });
+                Check("[启动回滚] 上电写失败的台不进入老化计时（不假跑）",
+                    !dm.GetTestingStates()[0]);
+                Check("[启动回滚] 上电写失败的台没通电",
+                    !io.ReadOutput(pwr));
+                io.ClearFailOnWriteFor(pwr);
+            }
+            finally
+            {
+                try { io.ClearFailOnWriteFor(PowerOut(config, 1)); } catch { }
+                try { io.SetFailOnWrite(false); } catch { }
+                try { dm.StopAll(); } catch { }
+                try { dm.Dispose(); } catch { }
+            }
+        }
+
+        // ---------- S31 勾选联动已上电的台进快照：恢复/放弃逻辑与在测台一致 ----------
+        // 【为什么锁这条】勾选联动的台在"上料后产品测试"阶段就通了电、开着真空，
+        // 但还没进老化流程 → 以前不在快照里 → 软件重启后这台没人管：
+        // 真空还吸着、电还通着，而界面显示"空闲"（软硬分叉）。
+        // 现在：联动台也进快照；恢复=重新开真空+上电（"已上电"标记一并恢复，
+        // 之后点【开始运行】仍是直接起算烧屏倒计时）；放弃=关阀断电。
+        private static void SweepPrePoweredSnapshotRestore()
+        {
+            FakeBarometerReader reader; FakeIoController io; DeviceConfig config;
+            DeviceManager dm = BuildTestManager(out reader, out io, out config);
+            try
+            {
+                // 勾选联动：2 台通电（未开始老化）
+                DeviceManager.SelectionPowerResult r = dm.ApplySelectionPower(new[] { 1, 2 }, true);
+                Check("[联动快照] 勾选联动已应用", r.Applied != null && r.Applied.Length == 2);
+                Check("[联动快照] 勾选后阀电已开",
+                    io.ReadOutput(ValveOut(config, 1)) && io.ReadOutput(PowerOut(config, 1)));
+
+                // 快照里有这两台，且它们不在"在测老化"清单里（还没开始烧屏）
+                TestSession snap = dm.LoadPendingSession();
+                Check("[联动快照] 快照含勾选联动台",
+                    snap != null && snap.PrePowered != null && snap.PrePowered.Count == 2);
+                Check("[联动快照] 联动台不在在测清单里（未开始老化）",
+                    snap != null && (snap.Stations == null || snap.Stations.Count == 0));
+
+                // 取消勾选 → 快照里应移除，且阀电已关
+                dm.ApplySelectionPower(new[] { 1, 2 }, false);
+                TestSession snap2 = dm.LoadPendingSession();
+                Check("[联动快照] 取消勾选后快照不再含联动台",
+                    snap2 == null || snap2.PrePowered == null || snap2.PrePowered.Count == 0);
+                Check("[联动快照] 取消勾选后阀电已关",
+                    !io.ReadOutput(ValveOut(config, 1)) && !io.ReadOutput(PowerOut(config, 1)));
+
+                // 再勾一次，然后模拟"软件退出→重启"：新实例读快照并恢复
+                dm.ApplySelectionPower(new[] { 3 }, true);
+                TestSession snap3 = dm.LoadPendingSession();
+                Check("[联动快照] 再次勾选后台号进快照",
+                    snap3 != null && snap3.PrePowered != null && snap3.PrePowered.Count == 1
+                    && snap3.PrePowered[0] == 3);
+
+                // 勾选台被启动后：快照里它要从"联动清单"挪到"在测清单"
+                // （否则重启后既按在测恢复、又按联动恢复 → 双重恢复）
+                dm.ApplySelectionPower(new[] { 4 }, true);
+                dm.StartTesting(new[] { 4 });
+                TestSession snap4 = dm.LoadPendingSession();
+                Check("[联动快照] 启动后该台从联动清单移入在测清单（不双重恢复）",
+                    snap4 != null
+                    && (snap4.PrePowered == null || !snap4.PrePowered.Contains(4))
+                    && snap4.Stations != null && snap4.Stations.Count == 1
+                    && snap4.Stations[0].DeviceId == 4);
+                dm.StopTesting(new[] { 4 });
+
+                try { dm.Dispose(); } catch { }   // 模拟退出（不清 IO：耦合器保持态）
+
+                FakeBarometerReader reader2; FakeIoController io2; DeviceConfig config2;
+                DeviceManager dm2 = BuildTestManager(out reader2, out io2, out config2);
+                try
+                {
+                    TestSession pending = dm2.LoadPendingSession();
+                    Check("[联动快照] 重启后能读到待恢复快照", pending != null);
+                    dm2.RecoverSession(pending);
+                    Check("[联动快照] 恢复后联动台真空重新打开",
+                        io2.ReadOutput(ValveOut(config2, 3)));
+                    Check("[联动快照] 恢复后联动台载台电重新打开",
+                        io2.ReadOutput(PowerOut(config2, 3)));
+                    var preStates = (bool[])GetDmField(dm2, "_prePoweredStates");
+                    Check("[联动快照] 恢复后已上电标记一并恢复（点开始直接计时）",
+                        preStates != null && preStates.Length > 2 && preStates[2]);
+
+                    // 放弃路径：关阀断电 + 清标记
+                    TestSession pending2 = dm2.LoadPendingSession();
+                    dm2.DiscardSession(pending2);
+                    Check("[联动快照] 放弃后联动台阀电已关",
+                        !io2.ReadOutput(ValveOut(config2, 3)) && !io2.ReadOutput(PowerOut(config2, 3)));
+                    var preStates2 = (bool[])GetDmField(dm2, "_prePoweredStates");
+                    Check("[联动快照] 放弃后已上电标记清零",
+                        preStates2 == null || preStates2.Length <= 2 || !preStates2[2]);
+                }
+                finally { try { dm2.Dispose(); } catch { } }
+            }
+            finally { try { dm.StopAll(); } catch { } try { dm.Dispose(); } catch { } }
         }
 
         // ---------- S2 停止先写后清：写失败抛，状态不清、台还显示在测 ----------
-        private static void SweepStopWriteBeforeClear()
-        {
+        private static void SweepStopWriteBeforeClear()        {
             FakeBarometerReader reader; FakeIoController io; DeviceConfig config;
             DeviceManager dm = BuildTestManager(out reader, out io, out config);
             try
@@ -1961,19 +2120,19 @@ namespace AgingTestSystem.Tests
                 dm.StartTesting(new[] { 2 });
                 Check("[大扫荡][停止] 开阀",
                     WaitUntil(() => io.ReadOutput(ValveOut(config, 2)), 2000));
-                io.SetThrowOnWrite(true);
+                io.SetFailOnWrite(true);
                 bool threw = false;
                 try { dm.StopTesting(new[] { 2 }); }
                 catch { threw = true; }
                 Check("[大扫荡][停止] 写失败抛给调用方", threw);
                 Check("[大扫荡][停止] 状态不清、台还显示在测",
                     dm.GetTestingStates()[1]);
-                io.SetThrowOnWrite(false);
+                io.SetFailOnWrite(false);
                 dm.StopTesting(new[] { 2 });
                 Check("[大扫荡][停止] 恢复后停干净",
                     !dm.GetTestingStates()[1] && !io.ReadOutput(ValveOut(config, 2)));
             }
-            finally { try { io.SetThrowOnWrite(false); } catch { } try { dm.StopAll(); } catch { } try { dm.Dispose(); } catch { } }
+            finally { try { io.SetFailOnWrite(false); } catch { } try { dm.StopAll(); } catch { } try { dm.Dispose(); } catch { } }
         }
 
         // ---------- S2b 启动排序：连接事件先于首批数据（现场曾因首轮 72 台同步采集拖住 Start，
@@ -2780,7 +2939,7 @@ namespace AgingTestSystem.Tests
                     WaitUntil(() => dm.GetTestingStates()[0], 2000));
                 int failBefore = CountCsvMarker("复位失败");
                 int okBefore = CountCsvMarker("人工复位");
-                io.SetThrowOnWrite(true);          // 耦合器恰在复位瞬间掉线
+                io.SetFailOnWrite(true);          // 耦合器恰在复位瞬间掉线
                 dm.ResetDevices(new[] { 1 });      // void：失败记事件，不抛不断批
                 Check("[大扫荡][复位] 写失败台保持原态（可重试）",
                     dm.GetTestingStates()[0]);
@@ -2788,7 +2947,7 @@ namespace AgingTestSystem.Tests
                     CountCsvMarker("复位失败") > failBefore);
                 Check("[大扫荡][复位] 未记成功复位",
                     CountCsvMarker("人工复位") == okBefore);
-                io.SetThrowOnWrite(false);
+                io.SetFailOnWrite(false);
                 dm.ResetDevices(new[] { 1 });
                 Check("[大扫荡][复位] 恢复后复位干净",
                     !dm.GetTestingStates()[0]
@@ -2797,7 +2956,7 @@ namespace AgingTestSystem.Tests
                 Check("[大扫荡][复位] 恢复后记成功复位",
                     CountCsvMarker("人工复位") > okBefore);
             }
-            finally { try { io.SetThrowOnWrite(false); } catch { } try { dm.StopAll(); } catch { } try { dm.Dispose(); } catch { } }
+            finally { try { io.SetFailOnWrite(false); } catch { } try { dm.StopAll(); } catch { } try { dm.Dispose(); } catch { } }
         }
 
         // ---------- S17 完成下发失败：保持在测（下轮重试），不"假完成" ----------
@@ -2815,17 +2974,17 @@ namespace AgingTestSystem.Tests
                     WaitUntil(() => io.ReadOutput(pwr), 3000));
                 Thread.Sleep(2500);                // t≈2.5s：到时(4s)之前让耦合器掉线
                 int failBefore = CountCsvMarker("完成下发失败");
-                io.SetThrowOnWrite(true);          // 覆盖 t≈4s 的到时完成轮 + 后续重试
+                io.SetFailOnWrite(true);          // 覆盖 t≈4s 的到时完成轮 + 后续重试
                 Thread.Sleep(2500);                // t≈5s：完成已尝试且全失败
                 Check("[大扫荡][完成保持] 写失败台仍在测（非假完成）",
                     dm.GetTestingStates()[1]);
                 Check("[大扫荡][完成保持] 记完成下发失败事件",
                     CountCsvMarker("完成下发失败") > failBefore);
-                io.SetThrowOnWrite(false);
+                io.SetFailOnWrite(false);
                 Check("[大扫荡][完成保持] 恢复后正常完成",
                     WaitUntil(() => !dm.GetTestingStates()[1], 8000));
             }
-            finally { try { io.SetThrowOnWrite(false); } catch { } try { dm.StopAll(); } catch { } try { dm.Dispose(); } catch { } }
+            finally { try { io.SetFailOnWrite(false); } catch { } try { dm.StopAll(); } catch { } try { dm.Dispose(); } catch { } }
         }
 
         // ---------- S18 急停写失败：状态不清、快照不删（看得见没停掉，可重试） ----------
@@ -2841,7 +3000,7 @@ namespace AgingTestSystem.Tests
                     WaitUntil(() => io.ReadOutput(ValveOut(config, 3)), 2000));
                 int failBefore = CountCsvMarker("急停失败");
                 int okBefore = CountCsvMarker("关闭所有阀与载台电");
-                io.SetThrowOnWrite(true);
+                io.SetFailOnWrite(true);
                 bool threw = false;
                 try { dm.StopAll(); }
                 catch { threw = true; }
@@ -2852,12 +3011,12 @@ namespace AgingTestSystem.Tests
                     CountCsvMarker("急停失败") > failBefore);
                 Check("[大扫荡][急停保持] 未记成功急停",
                     CountCsvMarker("关闭所有阀与载台电") == okBefore);
-                io.SetThrowOnWrite(false);
+                io.SetFailOnWrite(false);
                 dm.StopAll();
                 Check("[大扫荡][急停保持] 恢复后急停干净",
                     !dm.GetTestingStates()[2] && !io.ReadOutput(ValveOut(config, 3)));
             }
-            finally { try { io.SetThrowOnWrite(false); } catch { } try { dm.StopAll(); } catch { } try { dm.Dispose(); } catch { } }
+            finally { try { io.SetFailOnWrite(false); } catch { } try { dm.StopAll(); } catch { } try { dm.Dispose(); } catch { } }
         }
 
         // ---------- S19 亚秒烧屏Ceiling：0.5秒按1秒计时完成，不截成0=不限时长 ----------
@@ -2968,12 +3127,19 @@ namespace AgingTestSystem.Tests
                     io.ReadOutput(ValveOut(config, 2)));
                 Check("[勾选联动] 预上电台点开始直接进老化计时（不等延时）",
                     WaitUntil(() => dm.GetBarometerData(2).Status == DeviceStatus.Testing, 2000));
+                // 【V2.1.3】Status==Testing 对任何在测台都成立，鉴别不出 Vacuuming/Aging 相位
+                // （把实现改回"先抽真空等延时"这条断言照样绿）→ 补一条直接看相位的断言。
+                var prePhases = (Array)GetDmField(dm, "_testPhases");
+                Check("[勾选联动] 预上电台相位直接是老化（没等真空建立）",
+                    prePhases != null && prePhases.Length > 1
+                    && prePhases.GetValue(1).ToString() == "Aging");
                 Check("[勾选联动] 预上电台烧屏倒计时已起算（起点=点开始）",
                     dm.GetBarometerData(2).BurnInRemainingSeconds > 0
                     && dm.GetBarometerData(2).BurnInRemainingSeconds <= 30);
                 Check("[勾选联动] 预上电台延时倒计时为0（实际没等延时，不显示假等待）",
-                    dm.GetBarometerData(2).DelayRemainingSeconds == 0
-                    || dm.GetBarometerData(2).DelayRemainingSeconds == -1);
+                    // 【V2.1.3 收紧】必须是 0：以前允许 -1，而 -1 会让面板回退显示
+                    // **配方的延时设定值**（比如 00:00:30），操作员以为还在等延时。
+                    dm.GetBarometerData(2).DelayRemainingSeconds == 0);
                 dm.StopTesting(new[] { 2 });
 
                 // ---------- S24 倒计时下发：老化中烧屏框显示剩余秒数（逐秒递减）----------
@@ -3044,15 +3210,23 @@ namespace AgingTestSystem.Tests
                 DeviceManager.SelectionPowerResult rFail = null;
                 try
                 {
-                    io.SetThrowOnWrite(true);
+                    io.SetFailOnWrite(true);
                     rFail = dm.ApplySelectionPower(new[] { 4 }, true);
                 }
-                finally { io.SetThrowOnWrite(false); }
+                finally { io.SetFailOnWrite(false); }
                 Check("[勾选联动] 下发失败回报失败台号",
                     rFail != null && rFail.Failed != null && rFail.Failed.Length == 1
                     && rFail.Failed[0] == 4);
                 Check("[勾选联动] 下发失败时不算已应用",
                     rFail != null && rFail.Applied.Length == 0);
+                // 【V2.1.3】写失败的台绝不能被记成"已上电"：
+                // 那个标记的含义是"这台通着电，点开始可直接计时"，
+                // 写失败 = 根本没通电，标记错了下次启动会把它当已通电而跳过延时等待。
+                var preStates = (bool[])GetDmField(dm, "_prePoweredStates");
+                Check("[勾选联动] 下发失败的台不记已上电标记",
+                    preStates != null && preStates.Length > 3 && !preStates[3]);
+                Check("[勾选联动] 下发失败时输出保持原状（没通电）",
+                    !io.ReadOutput(PowerOut(config, 4)));
 
                 // ---------- S26 取消勾选与烧屏冲突：按操作员决策执行 ----------
                 // 注：测试配置 TotalBarometers=4，只能用 1~4 号。
@@ -3104,11 +3278,11 @@ namespace AgingTestSystem.Tests
                 DeviceManager.SelectionCancelResult rFailCancel = null;
                 try
                 {
-                    io.SetThrowOnWrite(true);
+                    io.SetFailOnWrite(true);
                     rFailCancel = dm.ApplySelectionCancel(new[] { 1 },
                         AgingSequencer.SelectionCancelChoice.StopAll);
                 }
-                finally { io.SetThrowOnWrite(false); }
+                finally { io.SetFailOnWrite(false); }
                 Check("[取消冲突] 断电失败回报失败台号",
                     rFailCancel != null && rFailCancel.Failed != null
                     && rFailCancel.Failed.Length == 1 && rFailCancel.Failed[0] == 1);
@@ -3163,14 +3337,17 @@ namespace AgingTestSystem.Tests
                 dm.StartTesting(new[] { 3 });
                 Check("[批量下发] 3号上电进入老化",
                     WaitUntil(() => io.ReadOutput(PowerOut(config, 3)), 3000));
-                io.SetThrowOnWrite(true);
+                io.SetFailOnWrite(true);
                 try { Thread.Sleep(3000); }
-                finally { io.SetThrowOnWrite(false); }
+                finally { io.SetFailOnWrite(false); }
                 Check("[批量下发] 写失败后台保持在测（不假完成）",
                     dm.GetTestingStates()[2]);
                 Check("[批量下发] 写失败时输出保持原状（没假关也没假开）",
                     io.ReadOutput(PowerOut(config, 3)));
                 dm.StopTesting(new[] { 3 });
+
+                // ---------- S30 工位设置落盘 + 启动回灌（分组时长重启后不丢） ----------
+                SweepStationSettingsPersist();
 
                 // ---------- S29 分组批量下发：两组不同烧屏时长，到时只关对应组 ----------
                 // 客户 Excel 口径："1-10 工位 4H 结束烧屏、11-20 工位 8H 结束烧屏，
@@ -3213,6 +3390,65 @@ namespace AgingTestSystem.Tests
                 dm.StopTesting(new[] { 2 });
             }
             finally { try { dm.StopAll(); } catch { } try { dm.Dispose(); } catch { } }
+        }
+
+        // ---------- S30 工位设置落盘 + 启动回灌（分组时长重启后不丢） ----------
+        // 【为什么锁这条】客户需求 2.2："1-10 工位 4H、11-20 工位 8H，4H 后只关 1-10"。
+        // 分组/批量设置以前只改内存（落盘口只在单工位设置窗里）→ 重启或切项目后
+        // 这两个时长**静默失效**（面板回到全局默认、启动时读不到每台的烧屏时长，还没有任何报错）。
+        // 现在：下发即落盘（项目目录 StationSettings.json）+ 启动时回灌内存。
+        // 注：回归程序在自己的 bin 目录里跑，Projects/ 是回归专用目录，不会碰产品目录。
+        private static void SweepStationSettingsPersist()
+        {
+            FakeBarometerReader reader; FakeIoController io; DeviceConfig config;
+            DeviceManager dm = BuildTestManager(out reader, out io, out config);
+            string cacheFile = null;
+            try
+            {
+                cacheFile = Path.Combine(ProjectProfile.ProjectsRoot, ProjectProfile.ActiveProfileName,
+                    "StationSettings.json");
+                try { if (File.Exists(cacheFile)) File.Delete(cacheFile); } catch { }
+                StationSettingsCache.Reload();
+
+                var recipe = new RecipeConfig
+                {
+                    Name = "S30配方",
+                    NegativePressure = -5m,
+                    DelayTime = TimeSpan.FromSeconds(10),
+                    BurnInTime = TimeSpan.FromHours(4)
+                };
+                int applied = dm.ApplyStationRecipes(new[] { 1, 2 }, recipe);
+                Check("[工位设置落盘] 分组下发返回应用台数", applied == 2);
+
+                bool fileHas = File.Exists(cacheFile)
+                    && File.ReadAllText(cacheFile).Contains("S30配方");
+                Check("[工位设置落盘] 工位设置已写进项目文件（重启后不丢）", fileHas);
+
+                // 模拟重启：换新 DeviceManager + 回灌 → 拿到每台的烧屏时长
+                StationSettingsCache.Reload();
+                FakeBarometerReader reader2; FakeIoController io2; DeviceConfig config2;
+                DeviceManager dm2 = BuildTestManager(out reader2, out io2, out config2);
+                try
+                {
+                    int loaded = dm2.LoadStationSettingsFromCache();
+                    Check("[工位设置落盘] 启动回灌读到工位数", loaded >= 2);
+                    StationInfo info1 = dm2.GetStationInfo(1);
+                    StationInfo info2 = dm2.GetStationInfo(2);
+                    Check("[工位设置落盘] 回灌后每台烧屏时长=4小时（客户分组需求重启后仍在）",
+                        info1 != null && info2 != null
+                        && info1.BurnInTime.HasValue && info1.BurnInTime.Value == TimeSpan.FromHours(4)
+                        && info2.BurnInTime.HasValue && info2.BurnInTime.Value == TimeSpan.FromHours(4));
+                    Check("[工位设置落盘] 回灌后配方名一致",
+                        info1 != null && info1.RecipeName == "S30配方");
+                }
+                finally { try { dm2.Dispose(); } catch { } }
+            }
+            finally
+            {
+                try { if (cacheFile != null && File.Exists(cacheFile)) File.Delete(cacheFile); } catch { }
+                try { StationSettingsCache.Reload(); } catch { }
+                try { dm.Dispose(); } catch { }
+            }
         }
     }
 }

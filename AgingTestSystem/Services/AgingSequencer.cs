@@ -522,11 +522,15 @@ namespace AgingTestSystem.Services
                 case SelectionPowerDecision.SkipInTest:
                     // 在测台取消勾选：提示要给出正确路径——要停这台请走【停止运行】（有确认框），
                     // 而不是在这里偷偷断电（那会把正在烧的屏中途断掉）。
+                    // 【V2.1.3】措辞改成"在测中（抽真空/烧屏）"：判定用的是"在测"（含抽真空阶段），
+                    // 原措辞"在老化计时中"会让人以为只有烧屏才这样。
                     return cancelRequested
-                        ? ids + "在测，取消勾选未生效（停止请点【停止运行】）"
-                        : ids + "在测，勾选联动已跳过";
+                        ? ids + "在测中（抽真空/烧屏），取消勾选未生效（停止请点【停止运行】）"
+                        : ids + "在测中，勾选联动已跳过";
                 case SelectionPowerDecision.SkipDisabled:
-                    return "勾选联动已关闭（系统设置可开）";
+                    // 【V2.1.3】补台号：72 格同屏时，别的提示都带台号，
+                    // 只有这条不带 → 操作员不知道"是哪几台没动"。
+                    return ids + "勾选联动已关闭（系统设置可开）";
                 case SelectionPowerDecision.Failed:
                     return ids + "联动下发失败，请查耦合器";
                 default:
@@ -685,10 +689,22 @@ namespace AgingTestSystem.Services
         /// <param name="valveOpenTime">本次开阀时刻（延时计时起点；MinValue=未开阀）</param>
         /// <param name="delaySeconds">本次定格的延时时长（秒；≤0=无延时）</param>
         /// <param name="now">当前时刻</param>
-        /// <returns>剩余秒数（负数钳到 0；无延时返回 -1 表示"不显示倒计时"）</returns>
-        public static int ComputeRemainingDelaySeconds(DateTime valveOpenTime, int delaySeconds, DateTime now)
+        /// <param name="agingStarted">该台是否已进入老化计时阶段（true=延时段已经过去）
+        /// <para>【V2.1.3 为什么加这个参数】延时=0 的台（普通台延时0、预上电台直接计时）
+        /// 以前一律返回 -1（"无倒计时"），面板就回退显示**配方的延时设定值**
+        /// （例如 00:00:30）——可这台的延时实际一秒都没等，
+        /// 操作员会以为还在等延时。已进入老化计时 = 延时段确实结束了，
+        /// 这时返回 0（面板显示 00:00:00），与"实际没等"严格一致。</para></param>
+        /// <returns>剩余秒数（负数钳到 0；无延时且尚未进入老化计时返回 -1 表示"不显示倒计时"）</returns>
+        public static int ComputeRemainingDelaySeconds(DateTime valveOpenTime, int delaySeconds, DateTime now,
+            bool agingStarted = false)
         {
-            if (delaySeconds <= 0) return -1;             // 无延时：不显示倒计时
+            if (delaySeconds <= 0)
+            {
+                // 无延时：还没进老化计时 = 延时段还没结束（显示设定值）；
+                // 已进老化计时 = 延时段已结束 → 显示 00:00:00（"没有等待"），不回退到配方延时。
+                return agingStarted ? 0 : -1;
+            }
             if (valveOpenTime == DateTime.MinValue) return -1;
             double elapsed = (now - valveOpenTime).TotalSeconds;
             if (elapsed < 0) elapsed = 0;

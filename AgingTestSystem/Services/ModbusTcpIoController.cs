@@ -303,12 +303,12 @@ namespace AgingTestSystem.Services
             }
         }
 
-        public void WriteOutput(int outputId, bool state)
+        public bool WriteOutput(int outputId, bool state)
         {
             if (!_isConnected || _config == null || _master == null)
             {
                 OnError?.Invoke(this, "设备未连接");
-                return;
+                return false;
             }
 
             // outputId 是“内部连续编号”（默认 73~216）
@@ -319,7 +319,7 @@ namespace AgingTestSystem.Services
             if (outputId < outputStart || outputId > outputEnd)
             {
                 OnError?.Invoke(this, $"无效的输出点编号: {outputId}（合法范围 {outputStart}-{outputEnd}）");
-                return;
+                return false;
             }
 
             try
@@ -350,39 +350,46 @@ namespace AgingTestSystem.Services
                     // - 起始地址默认 0x2000，每个寄存器 16 路，bit0=第1路
                     _master.WriteSingleRegister(_config.IoUnitId, regAddress, newValue);
                 }
+                return true;
             }
             catch (Exception ex)
             {
                 // 连接层异常（超时/断网）→ 标记断开，让上层感知并自动重连
                 MarkDisconnectedOnFailure(ex);
                 OnError?.Invoke(this, ex.Message);
+                // 【V2.1.3】如实返回失败：以前这里不抛异常也不返回标志，
+                // 上层"写失败就回滚/记事件"的 catch 永远进不去 → 假完成（记 PASS、硬件还带电）。
+                return false;
             }
         }
 
-        public void WriteOutputs(int[] outputIds, bool[] states)
+        public bool WriteOutputs(int[] outputIds, bool[] states)
         {
             if (!_isConnected)
             {
                 OnError?.Invoke(this, "设备未连接");
-                return;
+                return false;
             }
 
             if (outputIds == null || states == null)
             {
                 OnError?.Invoke(this, "参数不能为空");
-                return;
+                return false;
             }
 
             if (outputIds.Length != states.Length)
             {
                 OnError?.Invoke(this, "输出点编号和状态数量不一致");
-                return;
+                return false;
             }
 
+            bool allOk = true;
             for (int i = 0; i < outputIds.Length; i++)
             {
-                WriteOutput(outputIds[i], states[i]);
+                // 任一点写失败即整批判失败（失败点保持原状，调用方据此决定是否记失败事件）
+                if (!WriteOutput(outputIds[i], states[i])) allOk = false;
             }
+            return allOk;
         }
 
         /// <summary>

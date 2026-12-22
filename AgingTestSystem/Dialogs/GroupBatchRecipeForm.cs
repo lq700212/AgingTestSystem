@@ -221,26 +221,32 @@ namespace AgingTestSystem.Dialogs
                 applied += _deviceManager.ApplyStationRecipes(plan.StationIds, plan.Recipe);
             }
 
-            ShowResult($"已应用 {plans.Count} 组共 {applied} 个工位："
-                + BuildGroupDetail(plans) + BuildTestingNote(plans), false);
+            ShowResult(
+                $"已应用 {plans.Count} 组共 {applied} 个工位\r\n" + BuildGroupDetail(plans)
+                + BuildTestingNote(plans), false);
         }
 
-        /// <summary>分组明细文案（每组写"范围+配方名+烧屏时长"，操作员一眼能核对）。</summary>
+        /// <summary>分组明细文案（每组写"范围→配方名（烧屏时长）"，操作员一眼能核对）。</summary>
         private string BuildGroupDetail(List<GroupRecipePlan> plans)
         {
             var parts = new List<string>();
             foreach (GroupRecipePlan plan in plans)
             {
                 string burnIn = FormatBurnIn(plan.Recipe.BurnInTime);
-                parts.Add($"[{plan.RangeText} → {plan.Recipe.Name}（{burnIn}）]");
+                parts.Add($"{plan.RangeText}→{plan.Recipe.Name}（{burnIn}）");
             }
             return string.Join("、", parts.ToArray());
         }
 
-        /// <summary>烧屏时长文本（小时/分钟，与面板口径一致；不限时长显示"不限"）。</summary>
+        /// <summary>烧屏时长文本（小时/分钟，与面板口径一致）。</summary>
+        /// <remarks>
+        /// 【V2.1.3】配方烧屏时间为 0 时**不是"不限时长"**：执行侧会回退到全局
+        /// MaxTestDurationSeconds（设备配置里的"最大测试时长"）。
+        /// 说成"不限时长"会让操作员以为这台会一直烧，与实际（跑全局时长）完全对不上。
+        /// </remarks>
         private static string FormatBurnIn(TimeSpan burnIn)
         {
-            if (burnIn == null || burnIn.TotalSeconds <= 0) return "不限时长";
+            if (burnIn == null || burnIn.TotalSeconds <= 0) return "走全局时长";
             double hours = burnIn.TotalHours;
             if (hours >= 1) return $"{hours:0.##}小时";
             return $"{burnIn.TotalMinutes:0}分钟";
@@ -248,6 +254,8 @@ namespace AgingTestSystem.Dialogs
 
         /// <summary>
         /// 定格提示（与【批量设置配方】同口径：涉及的工位里有在测任务时提示"在测按启动时定格参数跑完"）。
+        /// 【V2.1.3】原来带 \r\n\r\n 且提示语超长，结果标签只有 36px（两行）→ 关键提示被裁掉看不见，
+        /// 操作员会误以为本次修改已经生效。现在压成一行短句，独立成行。
         /// </summary>
         private string BuildTestingNote(List<GroupRecipePlan> plans)
         {
@@ -263,8 +271,7 @@ namespace AgingTestSystem.Dialogs
                         {
                             if (id == t)
                             {
-                                return "\r\n\r\n注意：涉及的工位中有在测任务，在测按启动时定格参数跑完，" +
-                                    "本次修改仅对新启动生效。";
+                                return "\r\n注意：有在测任务，本次修改仅对新启动生效";
                             }
                         }
                     }

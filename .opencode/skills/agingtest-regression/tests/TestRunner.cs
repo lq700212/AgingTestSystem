@@ -2402,6 +2402,15 @@ namespace AgingTestSystem.Tests
                 AgingSequencer.ComputeRemainingDelaySeconds(t0, 60, t0.AddMinutes(5)) == 0);
             Check("[倒计时] 无延时不显示倒计时(-1)",
                 AgingSequencer.ComputeRemainingDelaySeconds(t0, 0, t0) == -1);
+            // 【V2.1.3】延时=0 且已进入老化计时 → 延时框显示 00:00:00（不回退到配方延时设定值）。
+            // 以前一律返回 -1，视图就回退显示"这台配了多久延时"（如 00:00:30），
+            // 而这台的延时实际一秒都没等（预上电台点开始直接计时）→ 操作员以为还在等。
+            Check("[倒计时] 延时0且已进老化计时→延时剩余0（面板显示00:00:00）",
+                AgingSequencer.ComputeRemainingDelaySeconds(t0, 0, t0, true) == 0);
+            Check("[倒计时] 延时0但还没进老化计时→无倒计时(-1)",
+                AgingSequencer.ComputeRemainingDelaySeconds(t0, 0, t0, false) == -1);
+            Check("[倒计时] 延时>0且已进老化计时→延时剩余0",
+                AgingSequencer.ComputeRemainingDelaySeconds(t0, 60, t0.AddMinutes(5), true) == 0);
 
             // ── IsVacuumBuildFailed：宽限窗口内未到位不算失败；到位后永不算失败 ──
             Check("真空已到位永远不算建立失败",
@@ -4779,6 +4788,21 @@ namespace AgingTestSystem.Tests
                     .GetField("_numericKeys", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
                 Check("重上电间隔配置项已删除（设置表数值项名单无它）",
                     numericKeysDict != null && !numericKeysDict.Contains("PowerCycleIntervalMs"));
+                // 【V2.1.3 加强反向锁】以前只查 DeviceConfig 属性 + _numericKeys 两处，
+                // 以别的类型（布尔/下拉）复活、或 App.config 留残留 key，都不会被这条锁发现。
+                // "配置项五处同步"要一起查，否则"防复活"只是名义上达成。
+                var boolKeysDead = (HashSet<string>)typeof(SettingsForm).GetField("_boolKeys",
+                    BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+                Check("重上电间隔配置项已删除（不在布尔键名单里）",
+                    boolKeysDead == null || !boolKeysDead.Contains("PowerCycleIntervalMs"));
+                var descDead = (System.Collections.IDictionary)typeof(SettingsForm)
+                    .GetField("_descriptions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+                Check("重上电间隔配置项已删除（设置表说明字典无它）",
+                    descDead == null || !descDead.Contains("PowerCycleIntervalMs"));
+                // 注：设置表的"_categories"是**实例字段**（构造时要设备管理器），
+                // 回归拿不到实例 → 这条锁只能覆盖 DeviceConfig 属性 + _boolKeys +
+                // _numericKeys + _descriptions 四处；App.config 残留 key 由人工 grep 复核
+                // （回归进程的 exe.config 不是产品 App.config，拿它判会假绿）。
 
                 // _boolKeys 22 项逐项过校验（防"只加一边"的配置漂移；V1.68 +MesEnabled/MesMockEnabled；V1.69 +SkipVacuum；V1.73 +VentValveEnabled；V1.74 +UsePowerMeter；V1.75 +DisplayModeEnabled；2.0.0 +PressureAlarmEnabled；2.0.0 +MuteAllAlarms；2.0.6 +VacuumAlarmBuzzerEnabled；2.0.7 +FanTempAlarmBuzzerEnabled；2026-12 +SelectAutoVacuumPower）
                 var boolKeys = (HashSet<string>)typeof(SettingsForm).GetField("_boolKeys",

@@ -74,7 +74,10 @@ namespace AgingTestSystem.Services
                 bool recipeEmpty = recipeName.Trim().Length == 0;
                 if (rangeEmpty && recipeEmpty) continue;   // 全空行跳过（允许留空行）
 
-                int groupNo = plans.Count + 1;
+                // 【V2.1.3】组号 = 界面行号（不是"第几个有效组"）：
+                // 以前用 plans.Count+1，跳过空行后组号会重排，
+                // 操作员在表格第 2 行看到报错却说"第1组"，找半天找不到。
+                int groupNo = i + 1;
                 if (rangeEmpty)
                 {
                     error = $"第{groupNo}组没填台号范围";
@@ -83,6 +86,12 @@ namespace AgingTestSystem.Services
                 if (!StationRangeParser.TryParse(rangeText, maxStation, out int[] ids, out string rangeError))
                 {
                     error = $"第{groupNo}组：{rangeError}";
+                    return false;
+                }
+                // 【V2.1.3】没选配方要说清是"没选"（以前报"配方「」不在配方库里"，操作员看不懂）
+                if (recipeEmpty)
+                {
+                    error = $"第{groupNo}组还没选配方";
                     return false;
                 }
                 RecipeConfig recipe = FindRecipe(recipes, recipeName);

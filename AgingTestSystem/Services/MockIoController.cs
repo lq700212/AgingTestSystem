@@ -179,12 +179,12 @@ namespace AgingTestSystem.Services
         /// </summary>
         /// <param name="outputId">输出点编号（TotalInputs+1 ~ TotalInputs+TotalOutputs）</param>
         /// <param name="state">要写入的状态</param>
-        public void WriteOutput(int outputId, bool state)
+        public bool WriteOutput(int outputId, bool state)
         {
             if (!_isConnected)
             {
                 OnError?.Invoke(this, "设备未连接");
-                return;
+                return false;
             }
 
             // 【修复 M7】动态计算输出点合法范围
@@ -194,7 +194,7 @@ namespace AgingTestSystem.Services
             if (outputId < outputStart || outputId > outputEnd)
             {
                 OnError?.Invoke(this, $"无效的输出点编号: {outputId}（合法范围 {outputStart}-{outputEnd}）");
-                return;
+                return false;
             }
 
             // 取反口径与真实实现一致：存的是物理值（业务 true → 物理 !true），
@@ -203,36 +203,39 @@ namespace AgingTestSystem.Services
             {
                 _outputStates[outputId - outputStart] = _config.InvertOutputs ? !state : state;
             }
+            return true;
         }
 
         /// <summary>
         /// 批量写入多个输出点状态
         /// </summary>
-        public void WriteOutputs(int[] outputIds, bool[] states)
+        public bool WriteOutputs(int[] outputIds, bool[] states)
         {
             if (!_isConnected)
             {
                 OnError?.Invoke(this, "设备未连接");
-                return;
+                return false;
             }
 
             // 防御性检查：参数为空时返回
             if (outputIds == null || states == null)
             {
                 OnError?.Invoke(this, "参数不能为空");
-                return;
+                return false;
             }
 
             if (outputIds.Length != states.Length)
             {
                 OnError?.Invoke(this, "输出点编号和状态数量不一致");
-                return;
+                return false;
             }
 
+            bool allOk = true;
             for (int i = 0; i < outputIds.Length; i++)
             {
-                WriteOutput(outputIds[i], states[i]);
+                if (!WriteOutput(outputIds[i], states[i])) allOk = false;
             }
+            return allOk;
         }
 
         /// <summary>
@@ -266,13 +269,14 @@ namespace AgingTestSystem.Services
             {
                 try
                 {
-                    WriteOutput(outputIds[i], states[i]);
-                    result[i] = true;
+                    // 【V2.1.3】用返回值判定，不再无条件置 true：
+                    // Mock 的 WriteOutput 未连接时只返回 false（不抛），
+                    // 以前这里 catch 不到 → "没写进去"也报成功，与真实实现的成功/失败语义相反。
+                    result[i] = WriteOutput(outputIds[i], states[i]);
                 }
                 catch
                 {
-                    result[i] = false;   // 单点失败不连累其它点（与真实实现"按寄存器失败"粒度不同，
-                                         // 但 Mock 只用于开发/测试，不参与现场行为判定）
+                    result[i] = false;
                 }
             }
             return result;

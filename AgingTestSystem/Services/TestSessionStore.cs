@@ -91,14 +91,18 @@ namespace AgingTestSystem.Services
                 string json = AtomicFile.SafeReadAllText(SessionFilePath);
                 TestSession session = JsonConvert.DeserializeObject<TestSession>(json);
 
-                // 没有任何在测工位的空快照视为无任务（正常退出前最后一次 Save 可能已是空清单）
-                if (session == null || session.Stations == null || session.Stations.Count == 0)
+                // 没有任何在测工位、也没有勾选联动已上电工位的空快照视为无任务
+                // （正常退出前最后一次 Save 可能已是空清单）
+                int stationCount = session != null && session.Stations != null ? session.Stations.Count : 0;
+                int prePoweredCount = session != null && session.PrePowered != null ? session.PrePowered.Count : 0;
+                if (stationCount == 0 && prePoweredCount == 0)
                 {
                     return null;
                 }
 
                 System.Diagnostics.Debug.WriteLine(
-                    $"[任务快照] 加载成功，共 {session.Stations.Count} 台在测任务");
+                    $"[任务快照] 加载成功，共 {stationCount} 台在测任务、" +
+                    $"{prePoweredCount} 台勾选联动已上电");
                 return session;
             }
             catch (Exception ex)

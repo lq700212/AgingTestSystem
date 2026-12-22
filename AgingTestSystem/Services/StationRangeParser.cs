@@ -42,8 +42,14 @@ namespace AgingTestSystem.Services
 
             var list = new List<int>();
             var seen = new HashSet<int>();
-            string[] parts = text.Split(
-                new[] { ',', '，', ';', '；', ' ', '\t', '\r', '\n' },
+            // 【V2.1.3】输入预处理（触摸屏键盘的现实输入）：
+            // ① 波浪号当区间符号（现场常打 "1~10"）；
+            // ② 去掉"数字 - 数字"之间的空格（"1 - 10" 不处理会被空格切成 "1"/"-"/"10"，
+            //    中间那段 "-" 解析失败 → 报"格式不对"，而操作员明明写的是对的）。
+            string norm = text.Replace('~', '-').Replace('～', '-');
+            norm = System.Text.RegularExpressions.Regex.Replace(norm, @"\s*-\s*", "-");
+            string[] parts = norm.Split(
+                new[] { ',', '，', ';', '；', '、', ' ', '\t', '\r', '\n' },
                 StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length == 0)
             {

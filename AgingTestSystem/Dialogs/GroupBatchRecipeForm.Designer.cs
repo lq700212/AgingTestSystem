@@ -75,7 +75,7 @@ namespace AgingTestSystem.Dialogs
             this._lblResult.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(30)))), ((int)(((byte)(90)))), ((int)(((byte)(30)))));
             this._lblResult.Location = new System.Drawing.Point(16, 322);
             this._lblResult.Name = "_lblResult";
-            this._lblResult.Size = new System.Drawing.Size(628, 36);
+            this._lblResult.Size = new System.Drawing.Size(628, 56);
             this._lblResult.TabIndex = 2;
             this._lblResult.Text = "";
             this._lblResult.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
@@ -83,7 +83,7 @@ namespace AgingTestSystem.Dialogs
             this._btnAddRow.FillColor = System.Drawing.Color.FromArgb(((int)(((byte)(110)))), ((int)(((byte)(110)))), ((int)(((byte)(110)))));
             this._btnAddRow.Font = new System.Drawing.Font("微软雅黑", 9F, System.Drawing.FontStyle.Bold);
             this._btnAddRow.ForeColor = System.Drawing.Color.White;
-            this._btnAddRow.Location = new System.Drawing.Point(16, 364);
+            this._btnAddRow.Location = new System.Drawing.Point(16, 384);
             this._btnAddRow.MinimumSize = new System.Drawing.Size(1, 1);
             this._btnAddRow.Name = "_btnAddRow";
             this._btnAddRow.RectColor = System.Drawing.Color.FromArgb(((int)(((byte)(110)))), ((int)(((byte)(110)))), ((int)(((byte)(110)))));
@@ -96,7 +96,7 @@ namespace AgingTestSystem.Dialogs
             this._btnDelRow.FillColor = System.Drawing.Color.FromArgb(((int)(((byte)(110)))), ((int)(((byte)(110)))), ((int)(((byte)(110)))));
             this._btnDelRow.Font = new System.Drawing.Font("微软雅黑", 9F, System.Drawing.FontStyle.Bold);
             this._btnDelRow.ForeColor = System.Drawing.Color.White;
-            this._btnDelRow.Location = new System.Drawing.Point(144, 364);
+            this._btnDelRow.Location = new System.Drawing.Point(144, 384);
             this._btnDelRow.MinimumSize = new System.Drawing.Size(1, 1);
             this._btnDelRow.Name = "_btnDelRow";
             this._btnDelRow.RectColor = System.Drawing.Color.FromArgb(((int)(((byte)(110)))), ((int)(((byte)(110)))), ((int)(((byte)(110)))));
@@ -109,7 +109,7 @@ namespace AgingTestSystem.Dialogs
             this._btnApply.FillColor = System.Drawing.Color.DodgerBlue;
             this._btnApply.Font = new System.Drawing.Font("微软雅黑", 9F, System.Drawing.FontStyle.Bold);
             this._btnApply.ForeColor = System.Drawing.Color.White;
-            this._btnApply.Location = new System.Drawing.Point(388, 364);
+            this._btnApply.Location = new System.Drawing.Point(388, 384);
             this._btnApply.MinimumSize = new System.Drawing.Size(1, 1);
             this._btnApply.Name = "_btnApply";
             this._btnApply.RectColor = System.Drawing.Color.DodgerBlue;
@@ -122,7 +122,7 @@ namespace AgingTestSystem.Dialogs
             this._btnClose.FillColor = System.Drawing.Color.DimGray;
             this._btnClose.Font = new System.Drawing.Font("微软雅黑", 9F, System.Drawing.FontStyle.Bold);
             this._btnClose.ForeColor = System.Drawing.Color.White;
-            this._btnClose.Location = new System.Drawing.Point(516, 364);
+            this._btnClose.Location = new System.Drawing.Point(516, 384);
             this._btnClose.MinimumSize = new System.Drawing.Size(1, 1);
             this._btnClose.Name = "_btnClose";
             this._btnClose.RectColor = System.Drawing.Color.DimGray;
@@ -132,7 +132,7 @@ namespace AgingTestSystem.Dialogs
             this._btnClose.Text = "关闭";
             this._btnClose.Click += new System.EventHandler(this.btnClose_Click);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.None;
-            this.ClientSize = new System.Drawing.Size(660, 430);
+            this.ClientSize = new System.Drawing.Size(660, 450);
             this.Controls.Add(this._lblHint);
             this.Controls.Add(this._grid);
             this.Controls.Add(this._lblResult);
@@ -144,7 +144,7 @@ namespace AgingTestSystem.Dialogs
             this.Font = new System.Drawing.Font("微软雅黑", 9F);
             this.MaximizeBox = false;
             this.MinimizeBox = false;
-            this.MinimumSize = new System.Drawing.Size(660, 430);
+            this.MinimumSize = new System.Drawing.Size(660, 450);
             this.Name = "GroupBatchRecipeForm";
             this.ShowIcon = false;
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterParent;

@@ -491,11 +491,11 @@ namespace AgingTestSystem.Dialogs
                 if (_deviceManager == null) break;
 
                 // 写入工位静态信息（采集线程叠加后，工位面板同步显示配方名称 / 延时时间 / 烧屏时间）
-                // 配方的负压值一并下发：启动测试时作为该工位的真空到位/报警阈值
-                // 显示模式一并下发：烧屏画面追溯（采集叠加到 BarometerData.DisplayMode）
-                _deviceManager.SetStationRecipe(deviceId, recipe.Name, recipe.NegativePressure, recipe.DisplayMode);
-                _deviceManager.SetStationDelayTimes(deviceId, recipe.DelayTime, recipe.BurnInTime);
-                appliedCount++;
+                // 【V2.1.3】走统一出口 ApplyStationRecipes（与【分组设置…】窗同源）：
+                // 以前这里自己写 SetStationRecipe + SetStationDelayTimes 两句，
+                // 两处各写一套 → 以后加字段（极限温度/负压）只改一处就分叉。
+                // 口径等价：ApplyStationRecipes 内部就是这两句。
+                appliedCount += _deviceManager.ApplyStationRecipes(new[] { deviceId }, recipe);
             }
 
             // ---- 5) 成功提示 ----

@@ -47,7 +47,10 @@ $Map = @(
     @{ Pat = @("*CommonParameterForm*");            Mods = @("UiStyleV172_1", "UiFinalizerV172_14") },
     @{ Pat = @("*HistoryRecordForm*");              Mods = @("HistoryCsv", "UiStyleV172_1", "PowerReportV174") },
     @{ Pat = @("*SettingsForm*");                   Mods = @("SettingsForm.Normalize", "SettingsValidate", "PolicyV167", "MesV168", "RuleExprV169", "ScannerParse", "DeviceConfig.ParseFanIpCandidates", "IoOutputChannelRemap", "UiFinalizerV172_14", "PowerReportV174") },
-    @{ Pat = @("*BatchRecipeForm*", "*StationSettingsForm*", "*RecipeManagerForm*"); Mods = @("UiPureHelpers", "LegacyRecipeGuard", "RecipeStorage", "UiFinalizerV172_14", "DesignerStabilityV172_16", "PowerReportV174") },
+    @{ Pat = @("*BatchRecipeForm*", "*StationSettingsForm*", "*RecipeManagerForm*", "*GroupBatchRecipeForm*"); Mods = @("UiPureHelpers", "LegacyRecipeGuard", "RecipeStorage", "UiFinalizerV172_14", "DesignerStabilityV172_16", "PowerReportV174") },
+    # 【V2.1.3】分组批量设置的纯函数（范围解析/计划校验）：改动它们只影响分组窗与批次窗，
+    # 不登记的话每次改都兜底跑全量，白白付出全量代价。
+    @{ Pat = @("*StationRangeParser*", "*GroupRecipePlanner*"); Mods = @("UiPureHelpers", "RecipeStorage") },
     @{ Pat = @("*IdBindingForm*", "*InputLotForm*"); Mods = @("UiStyleV172_1", "UiPureHelpers", "UiFinalizerV172_14") },
     @{ Pat = @("*ChangePasswordForm*", "*LoginForm*", "*UserManagementForm*"); Mods = @("UserManager") },
     @{ Pat = @("*UnloadJudgeForm*");                Mods = @("PolicyV167", "DeviceManagerPolicy", "UiFinalizerV172_14", "DesignerStabilityV172_16") },

@@ -1476,6 +1476,24 @@ namespace AgingTestSystem.Views
             // 后续最大化/还原/拖边框都由 Resize 事件自动跟进。
             AdjustRightPanelWidth();
 
+            // 【V2.1.3】工位设置回灌（必须在开始采集之前）：
+            // 把项目目录里的 StationSettings.json（每台的配方/延时/烧屏时长/SN）灌进内存，
+            // 否则重启后第一轮面板显示的是全局默认、启动时读不到每台的烧屏时长
+            // → 客户要的"1-10 工位 4H、11-20 工位 8H"重启后静默失效。
+            try
+            {
+                int loaded = _deviceManager.LoadStationSettingsFromCache();
+                if (loaded > 0)
+                {
+                    WriteLog($"[工位设置] 已从项目文件回灌 {loaded} 个工位的设置（配方/延时/烧屏时长）");
+                }
+            }
+            catch (Exception ex)
+            {
+                // 回灌失败不阻断启动（走全局默认继续跑），但要留痕
+                WriteLog("[工位设置] 回灌失败：" + ex.Message);
+            }
+
             // 【启动优化】原逻辑在 UI 线程同步执行 _deviceManager.Start()（连接气压表串口、
             // IO 耦合器、送风机 + 首次同步轮询全部 72 台气压表，串口/网线异常时可能耗时数秒）
             // 和 _scanner.Start()，导致窗体显示前明显卡顿。现改为后台线程执行：
@@ -1483,7 +1501,6 @@ namespace AgingTestSystem.Views
             // - DeviceManager 内部定时器为 System.Timers.Timer（线程池触发），
             //   所有事件已自行 BeginInvoke 封送，后台调用 Start() 线程安全。
             StartDevicesInBackground();
-
             // 启动定时器更新状态栏时间显示
             timerTime.Start();
 
@@ -1579,20 +1596,49 @@ namespace AgingTestSystem.Views
         private void CheckPendingSessionOnStartup()
         {
             TestSession session = _deviceManager.LoadPendingSession();
-            if (session?.Stations == null || session.Stations.Count == 0) return;
+            if (session == null) return;
+            int agingCount = session.Stations != null ? session.Stations.Count : 0;
+            int prePoweredCount = session.PrePowered != null ? session.PrePowered.Count : 0;
+            if (agingCount == 0 && prePoweredCount == 0) return;
 
-            var idList = string.Join("、", session.Stations.ConvertAll(s => s.DeviceId));
+            // 【V2.1.3】两类台分开说清（在测老化任务 / 勾选联动已上电）：
+            // 两类的"恢复"动作不同（前者重新投入老化，后者只恢复通电待开始），
+            // 混成一句"未完成的工位"会让操作员不知道恢复后是什么状态。
+            var lines = new System.Collections.Generic.List<string>();
+            if (agingCount > 0)
+            {
+                var idList = string.Join("、", session.Stations.ConvertAll(s => s.DeviceId));
+                lines.Add($"· {agingCount} 台老化测试未完成：{idList}");
+            }
+            if (prePoweredCount > 0)
+            {
+                lines.Add($"· {prePoweredCount} 台由勾选联动通着电（真空开着、载台带电，尚未开始烧屏）："
+                    + string.Join("、", session.PrePowered));
+            }
+
             // 恢复文案跟随 PowerLossPolicy：续跑（重抽真空+补剩余）/ 整台重测
             bool resume = (_config.PowerLossPolicy == PowerLossPolicy.ResumeRemaining);
-            string resumeLine = resume
-                ? "【是】恢复测试 —— 这些台将重抽真空，按中断时刻的剩余时长补足老化（断电期间不计）\n"
-                : "【是】恢复测试 —— 这些台将按原参数整台重新老化（推荐，老化要求连续性）\n";
+            string resumeLine = "";
+            if (agingCount > 0)
+            {
+                resumeLine = resume
+                    ? "【是】恢复测试 —— 这些台将重抽真空，按中断时刻的剩余时长补足老化（断电期间不计）\n"
+                    : "【是】恢复测试 —— 这些台将按原参数整台重新老化（推荐，老化要求连续性）\n";
+            }
+            if (prePoweredCount > 0)
+            {
+                resumeLine += "【是】联动台将重新开真空+上电，等点【开始运行】起算烧屏倒计时\n";
+            }
+            string abandonLine = agingCount > 0
+                ? "【否】放弃任务 —— 关闭这些工位的真空阀与载台电"
+                : "【否】放弃 —— 关闭这些工位的真空阀与载台电";
+
             DialogResult r = MessageBox.Show(
-                $"检测到上次退出时有 {session.Stations.Count} 台工位的老化测试未完成：\n\n" +
+                $"检测到上次退出时有工位未收尾：\n\n" +
                 $"批号：{(string.IsNullOrEmpty(session.LotNumber) ? "（无批号）" : session.LotNumber)}\n" +
-                $"工位：{idList}\n\n" +
+                string.Join("\n", lines) + "\n\n" +
                 resumeLine +
-                "【否】放弃任务 —— 关闭这些工位的真空阀与载台电",
+                abandonLine,
                 "断电恢复",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question,
@@ -1601,14 +1647,21 @@ namespace AgingTestSystem.Views
             if (r == DialogResult.Yes)
             {
                 _deviceManager.RecoverSession(session);
-                WriteLog(resume
-                    ? $"[断电恢复] {session.Stations.Count} 台已投入续跑（重抽真空+补足剩余时长）"
-                    : $"[断电恢复] {session.Stations.Count} 台已重新投入测试（整台重测）");
+                if (agingCount > 0)
+                {
+                    WriteLog(resume
+                        ? $"[断电恢复] {agingCount} 台已投入续跑（重抽真空+补足剩余时长）"
+                        : $"[断电恢复] {agingCount} 台已重新投入测试（整台重测）");
+                }
+                if (prePoweredCount > 0)
+                {
+                    WriteLog($"[断电恢复] {prePoweredCount} 台勾选联动已上电的工位已恢复通电（等待开始烧屏）");
+                }
             }
             else
             {
                 _deviceManager.DiscardSession(session);
-                WriteLog($"[断电恢复] 已放弃 {session.Stations.Count} 台未完成任务，阀与电源已关闭");
+                WriteLog($"[断电恢复] 已放弃 {agingCount + prePoweredCount} 台未收尾工位，阀与电源已关闭");
             }
         }
 
@@ -2036,9 +2089,19 @@ namespace AgingTestSystem.Views
                 {
                     _fanShutdownTriggered = true;
                     int[] testing = _deviceManager.GetTestingDeviceIds();
-                    _deviceManager.StopTesting(testing);
-                    WriteLog($"[送风机] 上部温度 {data.Temperature:F1}°C 超限，全线联停（{testing.Length} 台，" +
-                        "手动复位/重启动前请先排查温控）");
+                    try
+                    {
+                        _deviceManager.StopTesting(testing);
+                        WriteLog($"[送风机] 上部温度 {data.Temperature:F1}°C 超限，全线联停（{testing.Length} 台，" +
+                            "手动复位/重启动前请先排查温控）");
+                    }
+                    catch (Exception ex)
+                    {
+                        // 【V2.1.3】下发失败不能抛到 UI 事件循环（未处理异常 = 程序崩）：
+                        // 超温联停是保护动作，写失败要在日志里说清"部分台可能仍带电"，不能装作停了。
+                        WriteLog($"[送风机] 上部温度 {data.Temperature:F1}°C 超限，全线联停**下发失败**：{ex.Message}" +
+                            "（部分台可能仍带电，请检查耦合器后手动停止）");
+                    }
                 }
             }
             else
@@ -2984,6 +3047,10 @@ namespace AgingTestSystem.Views
 
                 // 4) 工位回填缓存：读新项目 StationSettings.json
                 StationSettingsCache.Reload();
+                // 【V2.1.3】并把工位设置回灌到内存（工位静态信息）：
+                // 不回灌的话，新项目里设好的"每台烧屏时长/配方"只躺在文件里，
+                // 面板显示与启动时用的仍是全局默认 → 客户要的分组不同时长静默失效。
+                _deviceManager.LoadStationSettingsFromCache();
 
                 // 5) 编排层项目状态：清旧指派 + 规则计时（idle 台，无硬件动作）
                 _deviceManager.ClearProjectScopedState();
@@ -4154,6 +4221,25 @@ namespace AgingTestSystem.Views
             // 【文案压短】同急停确认：UIMessageBox 限高不可调，基本文案压到 6 短行一次看全；
             // riskWarning（0 时长/空 SN 警告，有才拼）超长时仍可能出滚动条，
             // 那是极少数台的异常提示，非常态，可接受。
+            // 【V2.1.3】勾选联动已通电的台走的是另一条路（点开始直接起算烧屏倒计时，
+            // 不等真空到位、不等延时）→ 确认框必须说清楚，否则操作员会以为"还没到延时怎么在计时"。
+            // 只列本次要启动的台（预上电标记是全局的，别把没启动的台也报出来）。
+            var preList = new List<int>();
+            int[] prePowered = _deviceManager.GetPrePoweredDeviceIds();
+            if (prePowered != null && prePowered.Length > 0)
+            {
+                foreach (int id in ids)
+                {
+                    foreach (int p in prePowered)
+                    {
+                        if (id == p) { preList.Add(id); break; }
+                    }
+                }
+            }
+            string prePoweredNote = preList.Count > 0
+                ? $"\n注：台{string.Join(",", preList.ToArray())}已由勾选联动上电，点开始直接烧屏倒计时（不等延时）"
+                : "";
+
             if (!Sunny.UI.UIMessageBox.Show(
                 $"确认启动 {ids.Length} 台老化测试？\n" +
                 "1. 开真空阀建立负压固定产品\n" +
@@ -4162,6 +4248,7 @@ namespace AgingTestSystem.Views
                 "3. 按配方计时，到时下电标完成\n" +
                 "4. 送风机定值启动\n" +
                 "注：真空久未建立自动报警断电。" +
+                prePoweredNote +
                 riskWarning,
                 "启动运行",
                 Sunny.UI.UIStyle.Orange, Sunny.UI.UIMessageBoxButtons.OKCancel, true, 0)) return;
@@ -4636,6 +4723,18 @@ namespace AgingTestSystem.Views
             if (result.Failed != null)
             {
                 foreach (int id in result.Failed) _gridView.SetSelected(id, true);
+            }
+            // 【V2.1.3 补漏】其余台（弹窗期间恰好在测被跳过 / 断电失败）同样要回滚勾选：
+            // 它们既没被断电（仍在烧屏/仍在测），勾选若留在取消态，
+            // 【停止运行】（取的是"选中的台"）就再也停不到它们 → 流程直接断掉。
+            // （正常路径有同样的回滚，这里是弹窗路径，两处口径必须一致。）
+            if (result.SkippedInTest != null)
+            {
+                foreach (int id in result.SkippedInTest) _gridView.SetSelected(id, true);
+            }
+            if (result.FailedOthers != null)
+            {
+                foreach (int id in result.FailedOthers) _gridView.SetSelected(id, true);
             }
 
             // 反馈优先级：失败 > 跳过 > 已停止（失败最需要立刻看到）

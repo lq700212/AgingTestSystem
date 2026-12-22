@@ -110,11 +110,11 @@ agingtest-regression/
 | PanelLayoutConfig | 默认布局基准坐标（V1.91 紧凑 204×128、V1.95 加高 204×140、V1.96 目检微调 204×144：按钮153,101,42,36/第一行四件套同行/上电74,4,45,20/真空123,4,54,20/标签列65/SN宽121/压力宽121右缘同界/延时74宽右缘距按钮5px/时间字9.5pt/设置字11pt；V1.92：下电74,4,49宽左缘对齐SN＋右缘贴真空4px/真空127,4,54/选中框185,6,14；V1.94：选中框181,4,18/真空123,4,54/下电74,4,45宽；V1.95：压力28隙6/电流48隙4/SN52隙4/配方77/延时98/烧屏116/交接缝9/行选按钮高139；V1.96：压力30/电流50/SN54/配方79,高18/延时102/烧屏120/交接缝仍9/行选按钮高143/内容1720×1368）、ResolveAnchors 幂等零漂移、高度+10 下链跟随+上链锁定+交接缝吸收（V1.77：SN/压力定高位现54/30）、宽度+10 右锚定组随动（下电左缘跟SN宽45）、颜色解析钳位/回退、双实例解析零差异＋无文件口存在性锁（V1.91 删 PanelLayout.json 存取）、电流行几何（V1.77：缺省关/有效高160行高168/电流行74,50,121,16/SN70配方95按钮117/压力30不动/标签50/SN标签70/开关往返零漂移）、工作状态块删除（V1.88.16：真空块上第一行4当基准/下电跟随/删除三处无残留锁）、标签居中绘制（V1.97：CenterRectOn+ComputeLabelRect 六行按行高以同行框中心为基准——压力/SN/配方/延时/烧屏/标题，开电流标签随电流框；行高实测下限+空参不炸）、公共参数负压tooltip（V1.98：与设置表同源双挂——写两边/-3 -7方向/配方回退/换行≤40/停留15秒；血泪：无托管组件窗禁new ToolTip(components)，走无容器+Disposed释放） |
 | HomeLayoutConfig | 主页固定布局（V1.92 删 HomeLayout.json＋编辑器＋菜单入口＋设置表行：顶栏/状态栏30常量/右侧单参比例/类型与入口删除锁/设置窗单参构造；分隔条 IsSplitterFixed 锁死） |
 | ModelRoundtrip | RecipeConfig/UserAccount JSON 往返（含特殊字符）、StationInfo/FanData Clone 深拷贝互不影响 |
-| AgingSequencer | ShouldPowerOn(压力×延时双条件)、ShouldComplete(0=不限时长)、IsVacuumBuildFailed(到位即不失败) 边界族、IsPressureOutOfRange 双方向+恰等不越限(V1.62)、负时间语义锁、BuildStartWarningText 0时长/空SN 警告文案(V1.66)、IsFanOverTempShutdown 开关+上限+边界(V1.66)、IsVacuumBuildFailed零宽限=关闭4条(V1.104：启动/久等/负数/到位皆不失败，老立即失败语义作废)、ShouldFanBuzzerAlarm 超温族(上限0/NaN/恰等/开关关/全关压制)、ShouldVacuumBuzzerAlarm 真空独立判定4条(源在/源无/开关关/全关——2.0.9 合并判定 ShouldAlarmBuzzer 已废)、ValidateBuzzerPointsCollision 互撞5条(0未接/一路未接/异点/同点/文案点两路名——2.0.9 两路蜂鸣器分开新增)、ShouldHoldAlarmBuzzer 温度未知保持六边界、ShouldKeepFanRunning 在测或报警未复位保持(2.0.6) |
+| AgingSequencer | ShouldPowerOn(压力×延时双条件)、ShouldComplete(0=不限时长)、IsVacuumBuildFailed(到位即不失败) 边界族、IsPressureOutOfRange 双方向+恰等不越限(V1.62)、负时间语义锁、BuildStartWarningText 0时长/空SN 警告文案(V1.66)、IsFanOverTempShutdown 开关+上限+边界(V1.66)、IsVacuumBuildFailed零宽限=关闭4条(V1.104：启动/久等/负数/到位皆不失败，老立即失败语义作废)、ShouldFanBuzzerAlarm 超温族(上限0/NaN/恰等/开关关/全关压制)、ShouldVacuumBuzzerAlarm 真空独立判定4条(源在/源无/开关关/全关——2.0.9 合并判定 ShouldAlarmBuzzer 已废)、ValidateBuzzerPointsCollision 互撞5条(0未接/一路未接/异点/同点/文案点两路名——2.0.9 两路蜂鸣器分开新增)、ShouldHoldAlarmBuzzer 温度未知保持六边界、ShouldKeepFanRunning 在测或报警未复位保持(2.0.6)＋ComputeRemainingDelaySeconds(agingStarted：延时0且已进老化计时→0，面板显示00:00:00不回退配方设定值) |
 | TestSessionStore | 快照往返全字段、损坏 json 静默 null、Clear 幂等、空清单视为无任务、Stations:null 与"null"字面量、Save(null)=false |
 | AgingBusinessModel | DeviceStatus.Completed 枚举与 BarometerData 往返、LastTestResult 默认值/Clone、AgingPhase 三值、StationInfo.RecipeNegativePressure |
 | ThemeManager | Parse 大小写/空格兼容与乱写兜底浅色、双向映射表往返精确（容器底/文字/单元格/输入底，V1.62 补齐剩余分支）、语义色保留（红/绿不动）、SetMode 内存切换、Panel+Label+TextBox+Button+DataGridView 整树着色冒烟（STA harness 直接 new 控件不断言弹窗；注意 Label/Button 的 Fore/Back 地 getter 在 Empty 时返回父容器值，断言要写"跟父一致"而非具体值，见 TestRunner 注释）、Sunny 分支(V1.71：UIButton 不动/FillColor 保留、UITextBox/UIComboBox 输入映射、ApplyButtonColors 原生/Sunny 双写、GetEffectiveButtonColors 读 FillColor) |
-| **DeviceManagerIntegration** | **端到端状态机**（Fake 气压表+Fake IO 经注入构造驱动真实 DeviceManager，30ms 采集秒级跑完生命周期）：正常全流程(启动只开阀→到位+延时上电→配方时长完成→Completed·PASS→阀电全关)、真空建立失败(超时报警+全程不带电+FAIL)、通讯失联(设备异常≠FAIL)、手动中止(回空闲不计结果)、断电恢复(快照落盘→重启询问→整台重测/放弃关阀)、扫码重绑清完成态、配方阈值优先于全局 |
+| **DeviceManagerIntegration** | **端到端状态机**（Fake 气压表+Fake IO 经注入构造驱动真实 DeviceManager，30ms 采集秒级跑完生命周期）：正常全流程(启动只开阀→到位+延时上电→配方时长完成→Completed·PASS→阀电全关)、真空建立失败(超时报警+全程不带电+FAIL)、通讯失联(设备异常≠FAIL)、手动中止(回空闲不计结果)、断电恢复(快照落盘→重启询问→整台重测/放弃关阀)、扫码重绑清完成态、配方阈值优先于全局｜**V2.1.3**：IO 写失败语义（生产语义注入 SetFailOnWrite / SetFailOnWriteFor 单路失败）＋ 启动即上电写失败回滚（不进老化计时）＋ 勾选写失败不记已上电标记 ＋ 工位设置落盘与启动回灌（S30）＋勾选联动已上电的台进快照（TestSession.PrePowered：勾选即落盘/取消即移除/重启恢复重新开阀上电+标记恢复/放弃关阀断电，S31） |
 | IoMapBuilder(V1.62) | 八进制编址(X000/X007/X010/Y110/Y217)、预留点、非法四抛、编号公式、兼容重载；V1.80 预留页同源锁（80/160 配置预留 DI=8 路 X110 起/DO=16 路 Y220 起、无预留两区为空）+ SpareGrid 保位掩码/RMW 合并纯函数 |
 | MockDevices(V1.62) | 三 Mock 未连接约定/越界/副本隔离、气压两档区间千次采样、风机启停守卫与漂移界；V1.97 口径收敛 8 条（风机Connect(null)拒+注入优先于开关+启停读写正常、IO取反存物理读业务+批量+输入反值、电表释放走Disconnect） |
 | StationCache(V1.62) | 往返全字段、覆盖语义、副本双向隔离、脏文件三态、非法编号过滤（反射重置静态缓存+隔离目录）；V1.97 脏读指纹 2 条（基线可读+手改文件即生效） |
@@ -607,3 +607,26 @@ UI 弹窗分支（如配方同名覆盖确认框，靠界面手工测试）、�
     出来直接读**真实配置**有没有变（变了=真套用了）。
     附 SunnUI 坑：`UIComboBox` 不是原生 `ComboBox` 子类，`as ComboBox` 恒 null，
     下拉选中项要按基类反射 `GetProperty("SelectedIndex")` 读写。
+68. **Fake 的失败语义必须与生产一致，否则"安全属性"是假绿**（V2.1.3 血泪：安全级"假完成"）：
+    生产 ModbusTcpIoController.WriteOutput/WriteOutputs 在未连接/读写异常时
+    **吞掉异常**（只标记断开 + OnError 事件，不 rethrow），接口曾返回 oid；
+    而回归的 FakeIoController 写失败是**抛异常** →
+    上层"写失败就回滚/记失败"的 catch 只在测试里成立，**生产里永远进不去**：
+    耦合器掉线时到期工位照样记 PASS 完成、清状态机，而硬件还带电、阀还开着，
+    连"完成下发失败"日志都没有 —— 而回归全绿。
+    **教训（通用）**：替身与被测对象的**失败语义**必须对齐，
+    凡是"catch 异常 = 失败判定"的代码，先看生产实现到底会不会抛；
+    不会抛就必须改用返回值判定，并让 Fake 按生产语义返回失败。
+    现在：IIoController.WriteOutput/WriteOutputs 返回 ool，
+    Fake 用 SetFailOnWrite（全失败）/ SetFailOnWriteFor(点号)（单路失败）注入，
+    SetThrowOnWrite（抛）只留给"实现意外抛异常"的防御路径。
+    另：批量写的失败粒度、逐台重试后的最终判定，都在
+    DeviceManager.WriteOffValveAndPower 这一个出口（完成路径与停止路径共用）。69. **"软件记住、硬件保持"的状态必须有恢复/放弃出口**（V2.1.3：勾选联动已上电的台）：
+    只把"在测老化任务"写进快照 → 勾选联动通着电的台重启后没人管
+    （真空还吸着、电还通着，界面显示"空闲"，软硬分叉；在测台有断电恢复兜底，联动台没有）。
+    口径：TestSession.PrePowered 记台号（联动台没进老化流程，没有定格参数，只记台号）；
+    恢复＝重新开真空+上电 ＋ 恢复"已上电"标记（**不进老化计时**）；
+    放弃＝关阀断电 ＋ 清标记。
+    **推论**：新增任何"软件侧记住、硬件侧保持"的状态时，先问"重启后谁来收拾"；
+    快照的"空"判据也要跟着改（TestSessionStore.Load 原来只看 Stations，
+    现在 Stations 与 PrePowered 都空才算无任务，否则联动台快照会被当成"没有待恢复"丢弃）。
