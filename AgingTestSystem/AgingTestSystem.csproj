@@ -187,6 +187,14 @@
     <Compile Include="Dialogs\SelectionCancelConflictForm.Designer.cs">
       <DependentUpon>SelectionCancelConflictForm.cs</DependentUpon>
     </Compile>
+    <Compile Include="Dialogs\GroupBatchRecipeForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Dialogs\GroupBatchRecipeForm.Designer.cs">
+      <DependentUpon>GroupBatchRecipeForm.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Services\StationRangeParser.cs" />
+    <Compile Include="Services\GroupRecipePlanner.cs" />
     <Compile Include="Views\WorkstationGridView.cs">
       <SubType>UserControl</SubType>
     </Compile>

@@ -1413,6 +1413,33 @@ namespace AgingTestSystem.Services
         }
 
         /// <summary>
+        /// 把一个配方批量应用到一组工位（分组批量设置用）。
+        /// </summary>
+        /// <remarks>
+        /// 【为什么要单开一个口】"分组批量设置"要把同一个配方套到一批台号上，
+        /// 每组一次调用；口径与【批量设置配方】窗完全一致（配方名 + 负压阈值 + 显示模式
+        /// ＋ 延时时间 + 烧屏时间），不许两处各写一套。
+        /// <para>【在测台不受影响】工位的延时/烧屏时间在启动瞬间定格，
+        /// 运行中改只对新启动生效（既有语义，本方法不额外处理）。</para>
+        /// </remarks>
+        /// <param name="deviceIds">工位编号数组（越界台号自动跳过）</param>
+        /// <param name="recipe">要应用的配方（null 直接返回 0）</param>
+        /// <returns>实际应用的工位数量</returns>
+        public int ApplyStationRecipes(int[] deviceIds, RecipeConfig recipe)
+        {
+            if (deviceIds == null || recipe == null) return 0;
+            int applied = 0;
+            foreach (int deviceId in deviceIds)
+            {
+                if (deviceId < 1 || deviceId > _config.TotalBarometers) continue;
+                SetStationRecipe(deviceId, recipe.Name, recipe.NegativePressure, recipe.DisplayMode);
+                SetStationDelayTimes(deviceId, recipe.DelayTime, recipe.BurnInTime);
+                applied++;
+            }
+            return applied;
+        }
+
+        /// <summary>
         /// 设置指定工位的延时时间（）
         /// 由工位设置窗口保存按钮调用。写入后采集叠加显示在工位面板延时标签上。
         /// </summary>
@@ -3952,6 +3979,9 @@ namespace AgingTestSystem.Services
                     try { currents = _powerMeter.ReadAllCurrents(_config.TotalBarometers); }
                     catch { currents = null; }
                 }
+                // 本轮到期的工位（先收集、循环外统一下发 IO，见 5.5）：
+                // 72 台同时到时逐台写 = 288 个串行 Modbus 请求，采集周期只有 1 秒会被拖长。
+                var pendingCompletions = new List<PendingCompletion>();
                 for (int i = 0; i < laneCount; i++)
                 {
                     int deviceId = i + 1;
@@ -4291,9 +4321,17 @@ namespace AgingTestSystem.Services
                     // ===== 5) 真空建立确认 + 老化计时 =====
                     if (isTesting && !isAlarm)
                     {
-                        ProcessTestingProgress(deviceId, data);
+                        ProcessTestingProgress(deviceId, data, pendingCompletions);
                     }
                 }
+
+                // ===== 5.5) 到期工位统一下发（批量关阀断电）=====
+                // 本轮所有到期的台在这里一次性按寄存器分组下发，再逐台收尾。
+                // 【为什么放在循环外】72 台同时到时，逐台写 = 288 个串行 Modbus 请求，
+                // 采集周期只有 1 秒 → 那轮采集被拖长、界面刷新滞后。
+                // 【中途异常不丢完成】上面的循环若抛异常，本列表不落地 →
+                // 这些台的状态机没清，下轮重新判定到期并重新下发（不会漏判完成）。
+                CompletePendingDevices(pendingCompletions);
 
                 // ===== 6) 送风机生命周期联动（首台启动 / 末台停止） =====
                 UpdateFanLifecycle();
@@ -4463,7 +4501,8 @@ namespace AgingTestSystem.Services
         ///   压力首次到位时关闭宽限并记"真空建立"事件（之后失压按老化正常报警）；
         ///   到配方定格时长 → 自动完成（下电+关阀+PASS·待取料）。
         /// </summary>
-        private void ProcessTestingProgress(int deviceId, BarometerData data)
+        private void ProcessTestingProgress(int deviceId, BarometerData data,
+            List<PendingCompletion> pendingCompletions)
         {
             int idx = deviceId - 1;
             // 越界防火墙：热更窗口数组还是旧长度时直接返回，等重建后下轮再推进。
@@ -4621,34 +4660,126 @@ namespace AgingTestSystem.Services
 
             if (completeNow)
             {
-                // 写失败返回 false：本台保持在测（下轮继续尝试完成），广播不同步，
-                // 面板继续显示测试中——"没完成"看得见，比"假完成"安全。
-                bool done = CompleteDeviceInternal(deviceId,
-                    completeByRule ? "自定义完成条件触发" : "老化时长到");
-                if (!done) return;
-
-                // 同步修正本轮广播数据：状态分支在本轮早于完成动作执行，
-                // data.Status 还是 Testing；若不改回来，本轮末尾"批量更新缓存"会用
-                // Testing 覆盖 CompleteDeviceInternal 刚写入缓存的 Completed/判定结果，
-                // 导致"已完成·待取料"只存活不到一个采集周期就被冲掉（面板闪一下即逝）。
-                data.Status = DeviceStatus.Completed;
-                data.LastTestResult = GetCompletionJudgeResult();
+                // 【批量下发】到期的台先登记，不在这里写 IO：
+                // 72 台同时到时，逐台"读一次寄存器→改1bit→写一次" = 288 个串行 Modbus 请求，
+                // 采集周期只有 1 秒，那一轮会被拖长（界面刷新滞后）。
+                // 登记完由本轮末统一按寄存器分组下发（10 个寄存器 = 20 个请求），
+                // 写成功才逐台收尾（清状态机/记事件/MES/完成动作）。
+                // 【失败口径不变】下发失败的台保持在测、下轮继续尝试完成，绝不"假完成"。
+                pendingCompletions.Add(new PendingCompletion
+                {
+                    DeviceId = deviceId,
+                    Data = data,
+                    Reason = completeByRule ? "自定义完成条件触发" : "老化时长到"
+                });
+                return;
             }
         }
 
         /// <summary>
-        /// 完成单台老化（内部方法，供老化到时自动完成调用）
-        /// 【动作】断载台电 + 关真空阀 → 状态置"已完成·待取料(Completed)" +
-        /// 结果标 PASS（全程无报警才会走到这里）→ 记日志 → 快照落盘。
+        /// 本轮到期、等待统一下发 IO 的工位（收集 → 批量写 → 逐台收尾）。
+        /// </summary>
+        private sealed class PendingCompletion
+        {
+            /// <summary>工位编号</summary>
+            public int DeviceId;
+            /// <summary>该台本轮采集数据（收尾时同步修正广播里的状态）</summary>
+            public BarometerData Data;
+            /// <summary>完成原因（记事件用）</summary>
+            public string Reason;
+        }
+
+        /// <summary>
+        /// 批量下发本轮到期工位的"关真空阀 + 断载台电"，再逐台收尾。
+        /// </summary>
+        /// <remarks>
+        /// 【为什么要批量】逐台写 = 每台 2 个 Modbus 读-改-写 = 4 个往返；
+        /// 72 台同时到时 = 288 个串行请求，采集周期只有 1 秒 → 那轮采集被拖长。
+        /// 按物理寄存器分组后（每寄存器 16 路）= 10 个寄存器 = 20 个请求。
+        /// 【口径不变】仍是"先写后清"：写成功的台才清状态机、才记完成事件；
+        /// 写失败的台保持在测、下轮继续尝试（不"假完成"）。
+        /// 【失败粒度】按寄存器：某寄存器读写失败 → 该寄存器内的台都判失败。
+        /// 实际现场写失败基本是耦合器掉线（整片都失败），按寄存器连累是合理的；
+        /// 宁可多留几台下轮重试，也不能出现"软件以为关了、硬件还开着"的软硬分叉。
+        /// </remarks>
+        private void CompletePendingDevices(List<PendingCompletion> pending)
+        {
+            if (pending == null || pending.Count == 0) return;
+
+            int n = pending.Count;
+            var outputIds = new int[n * 2];
+            var states = new bool[n * 2];
+            for (int i = 0; i < n; i++)
+            {
+                int deviceId = pending[i].DeviceId;
+                outputIds[i * 2] = _config.TotalInputs + deviceId;                              // 真空阀 OFF
+                outputIds[i * 2 + 1] = _config.TotalInputs + _config.TotalBarometers + deviceId; // 载台上电 OFF
+                states[i * 2] = false;
+                states[i * 2 + 1] = false;
+            }
+
+            bool[] ok = null;
+            try
+            {
+                ok = _ioController.WriteOutputsGrouped(outputIds, states);
+            }
+            catch (Exception ex)
+            {
+                // 兜底：批量口本身抛异常（实现层已各自吞掉连接异常，这里防意外）→ 整批判失败
+                System.Diagnostics.Debug.WriteLine($"[完成] 批量下电关阀异常: {ex.Message}");
+            }
+
+            for (int i = 0; i < n; i++)
+            {
+                int deviceId = pending[i].DeviceId;
+                bool valveOk = ok != null && ok.Length > i * 2 && ok[i * 2];
+                bool powerOk = ok != null && ok.Length > i * 2 + 1 && ok[i * 2 + 1];
+                if (!valveOk || !powerOk)
+                {
+                    // 写失败：本台保持在测（下轮继续尝试完成），面板继续显示测试中——
+                    // "没完成"看得见，比"假完成"安全。
+                    string fSn, fRecipe;
+                    GetEventIdentity(deviceId, out fSn, out fRecipe);
+                    try
+                    {
+                        TestEventLogger.Write(_currentLotNumber, deviceId, "完成下发失败",
+                            "到时下电关阀失败（耦合器读写异常），本台保持在测，下轮继续尝试",
+                            sn: fSn, recipe: fRecipe, result: "");
+                    }
+                    catch { }
+                    continue;
+                }
+
+                CompleteDeviceFinalize(deviceId, pending[i].Reason);
+
+                // 同步修正本轮广播数据：状态分支在本轮早于完成动作执行，
+                // data.Status 还是 Testing；若不改回来，本轮末尾"批量更新缓存"会用
+                // Testing 覆盖刚写入缓存的 Completed/判定结果，
+                // 导致"已完成·待取料"只存活不到一个采集周期就被冲掉（面板闪一下即逝）。
+                if (pending[i].Data != null)
+                {
+                    pending[i].Data.Status = DeviceStatus.Completed;
+                    pending[i].Data.LastTestResult = GetCompletionJudgeResult();
+                }
+            }
+        }
+
+        /// <summary>
+        /// 完成单台老化（收尾部分：清状态机 + 记事件 + MES + 完成动作 + 快照）。
+        /// </summary>
+        /// <remarks>
+        /// 【IO 已由 CompletePendingDevices 批量下发成功后才调用本方法】
+        /// 本方法不再自己写 IO（写失败的口径上移到批量层：失败的台根本不进本方法，
+        /// 保持在测、下轮继续尝试），职责只剩"事实已成立后的收尾"。
+        /// 【动作】状态置"已完成·待取料(Completed)" + 结果标 PASS（全程无报警才会走到这里）
+        /// → 记日志 → 快照落盘。
         /// 【为什么不回空闲】操作员需要一眼区分"没投料"和"测完该取件"，
         /// 取件后通过人工复位或重新扫码绑定回到空闲。
-        /// 【注意】本方法会访问 _ioController（通讯）和写日志，
-        /// 必须在 _stateLock 锁外调用（避免持锁做网络 IO）。
-        /// </summary>
+        /// 【注意】本方法会写日志，必须在 _stateLock 锁外调用。
+        /// </remarks>
         /// <param name="deviceId">设备编号</param>
         /// <param name="reason">完成原因描述</param>
-        /// <returns>true=已完成（变迁落地）；false=下发失败（保持在测，调用方不碰广播）</returns>
-        private bool CompleteDeviceInternal(int deviceId, string reason)
+        private void CompleteDeviceFinalize(int deviceId, string reason)
         {
             // MES 上报先拍照：时长定格值在下面被清零；
             // SN/配方同口径拍照（GetEventIdentity：定格/现值由开关定），CSV 与 MES 共用。
@@ -4657,25 +4788,6 @@ namespace AgingTestSystem.Services
             lock (_stateLock) { doneDuration = _sessionDurationSecs[deviceId - 1]; }
             GetEventIdentity(deviceId, out doneSn, out doneRecipe);
 
-            // 断电 + 关阀：包 try/catch，写失败记事件后直接返回（本台保持在测，下轮重试），
-            // 绝不把异常抛给采集整轮——否则剩余台、本轮广播、风机联动全跳，且硬件阀电还开着。
-            try
-            {
-                _ioController.WriteOutput(_config.TotalInputs + deviceId, false);
-                _ioController.WriteOutput(_config.TotalInputs + _config.TotalBarometers + deviceId, false);
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[完成] 台{deviceId}下电关阀失败: {ex.Message}");
-                try
-                {
-                    TestEventLogger.Write(_currentLotNumber, deviceId, "完成下发失败",
-                        $"到时下电关阀失败（{ex.Message}），本台保持在测，下轮继续尝试",
-                        sn: doneSn, recipe: doneRecipe, result: "");
-                }
-                catch { }
-                return false;
-            }
             _rules.ResetStation(deviceId);   // 清规则持续计时（完成即任务结束，不带到下轮）
 
             // 清理该台状态机
@@ -4772,7 +4884,6 @@ namespace AgingTestSystem.Services
 
             // 在测任务清单变化 → 快照落盘
             SaveSessionSnapshot();
-            return true;
         }
 
         /// <summary>

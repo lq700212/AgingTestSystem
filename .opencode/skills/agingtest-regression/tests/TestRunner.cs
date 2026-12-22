@@ -2268,6 +2268,113 @@ namespace AgingTestSystem.Tests
             }
             finally { conflictForm.Dispose(); }
 
+            // —— 分组批量设置：范围解析纯函数 + 分组计划校验（客户 Excel 口径）——
+            // 客户场景："1-10 工位 4H 结束烧屏、11-20 工位 8H 结束烧屏"，
+            // 程序侧要能一次把不同工位组设成不同烧屏时长，到时只关自己那组。
+            Check("[分组] 范围 1-10 解析成10个台号",
+                StationRangeParser.TryParse("1-10", 72, out int[] gIds1, out string gErr1)
+                && gIds1.Length == 10 && gIds1[0] == 1 && gIds1[9] == 10);
+            Check("[分组] 范围 1,3,5 解析成3个台号",
+                StationRangeParser.TryParse("1,3,5", 72, out int[] gIds2, out _)
+                && gIds2.Length == 3 && gIds2[1] == 3 && gIds2[2] == 5);
+            Check("[分组] 范围 1-10,20-30 解析成21个台号",
+                StationRangeParser.TryParse("1-10,20-30", 72, out int[] gIds3, out _)
+                && gIds3.Length == 21 && gIds3[10] == 20 && gIds3[20] == 30);
+            Check("[分组] 倒序 10-1 也认（按从小到大）",
+                StationRangeParser.TryParse("10-1", 72, out int[] gIds4, out _)
+                && gIds4.Length == 10 && gIds4[0] == 1 && gIds4[9] == 10);
+            Check("[分组] 重叠区间自动去重（1-10,5-15 → 15个）",
+                StationRangeParser.TryParse("1-10,5-15", 72, out int[] gIds5, out _)
+                && gIds5.Length == 15 && gIds5[14] == 15);
+            Check("[分组] 越界台号被拦（1-80 超 72）",
+                !StationRangeParser.TryParse("1-80", 72, out _, out string gErr6)
+                && gErr6.Contains("超出范围"));
+            Check("[分组] 0 号被拦（台号从1起）",
+                !StationRangeParser.TryParse("0", 72, out _, out string gErr7)
+                && gErr7.Contains("超出范围"));
+            Check("[分组] 格式错被拦（abc）",
+                !StationRangeParser.TryParse("abc", 72, out _, out string gErr8)
+                && gErr8.Contains("格式不对"));
+            Check("[分组] 空范围被拦",
+                !StationRangeParser.TryParse("  ", 72, out _, out string gErr9));
+
+            // 分组计划校验（先全校验再下发：半截下发比不生效更难查）
+            var groupRecipes = new List<RecipeConfig>
+            {
+                new RecipeConfig { Name = "4小时", BurnInTime = TimeSpan.FromHours(4) },
+                new RecipeConfig { Name = "8小时", BurnInTime = TimeSpan.FromHours(8) }
+            };
+            Check("[分组] 两组合法配置出2份计划",
+                GroupRecipePlanner.TryBuild(
+                    new List<string> { "1-10", "11-20" },
+                    new List<string> { "4小时", "8小时" },
+                    72, groupRecipes, out List<GroupRecipePlan> gPlans, out _)
+                && gPlans.Count == 2
+                && gPlans[0].StationIds.Length == 10 && gPlans[0].StationIds[9] == 10
+                && gPlans[1].StationIds[0] == 11 && gPlans[1].StationIds[9] == 20
+                && gPlans[0].Recipe.BurnInTime == TimeSpan.FromHours(4)
+                && gPlans[1].Recipe.BurnInTime == TimeSpan.FromHours(8));
+            Check("[分组] 空行跳过（只填一组的空行不算错）",
+                GroupRecipePlanner.TryBuild(
+                    new List<string> { "1-10", "" },
+                    new List<string> { "4小时", "" },
+                    72, groupRecipes, out List<GroupRecipePlan> gPlans2, out _)
+                && gPlans2.Count == 1);
+            Check("[分组] 配方不在库里被拦",
+                !GroupRecipePlanner.TryBuild(
+                    new List<string> { "1-10" },
+                    new List<string> { "不存在的配方" },
+                    72, groupRecipes, out _, out string gErr10)
+                && gErr10.Contains("不在配方库"));
+            Check("[分组] 跨组台号重复被拦",
+                !GroupRecipePlanner.TryBuild(
+                    new List<string> { "1-10", "5-15" },
+                    new List<string> { "4小时", "8小时" },
+                    72, groupRecipes, out _, out string gErr11)
+                && gErr11.Contains("同时出现"));
+            Check("[分组] 一行都没填被拦",
+                !GroupRecipePlanner.TryBuild(
+                    new List<string> { "" }, new List<string> { "" },
+                    72, groupRecipes, out _, out string gErr12));
+
+            // —— 分组批量设置窗：构造冒烟 + 几何（只构造不 Show，回归用例禁弹模态框）——
+            var groupForm = new Dialogs.GroupBatchRecipeForm(null, groupRecipes);
+            try
+            {
+                var gFlags = BindingFlags.NonPublic | BindingFlags.Instance;
+                Check("分组窗AutoScale=None（Sunny canonical）",
+                    groupForm.AutoScaleMode == AutoScaleMode.None);
+                Check("分组窗关键控件齐全",
+                    typeof(Dialogs.GroupBatchRecipeForm).GetField("_grid", gFlags)?.GetValue(groupForm) != null
+                    && typeof(Dialogs.GroupBatchRecipeForm).GetField("_btnApply", gFlags)?.GetValue(groupForm) != null
+                    && typeof(Dialogs.GroupBatchRecipeForm).GetField("_btnAddRow", gFlags)?.GetValue(groupForm) != null
+                    && typeof(Dialogs.GroupBatchRecipeForm).GetField("_btnDelRow", gFlags)?.GetValue(groupForm) != null
+                    && typeof(Dialogs.GroupBatchRecipeForm).GetField("_lblResult", gFlags)?.GetValue(groupForm) != null);
+                int gMaxRight = 0, gMaxBottom = 0, gMinTop = int.MaxValue;
+                foreach (Control c in groupForm.Controls)
+                {
+                    if (c.Right > gMaxRight) gMaxRight = c.Right;
+                    if (c.Bottom > gMaxBottom) gMaxBottom = c.Bottom;
+                    if (c.Top < gMinTop) gMinTop = c.Top;
+                }
+                Check("分组窗内容不超出客户区",
+                    gMaxRight <= groupForm.ClientSize.Width && gMaxBottom <= groupForm.ClientSize.Height);
+                Check("分组窗内容避开标题禁区(Y≥47)", gMinTop >= 47);
+                var gApply = typeof(Dialogs.GroupBatchRecipeForm)
+                    .GetField("_btnApply", gFlags)?.GetValue(groupForm) as Control;
+                var gAdd = typeof(Dialogs.GroupBatchRecipeForm)
+                    .GetField("_btnAddRow", gFlags)?.GetValue(groupForm) as Control;
+                Check("分组窗按钮不重叠",
+                    gApply != null && gAdd != null && !gApply.Bounds.IntersectsWith(gAdd.Bounds));
+                // 配方列必须是下拉（不许手输配方名：手输错名会静默回退全局配置=串配方）
+                var gGrid = typeof(Dialogs.GroupBatchRecipeForm)
+                    .GetField("_grid", gFlags)?.GetValue(groupForm) as DataGridView;
+                var gRecipeCol = gGrid != null ? gGrid.Columns[1] as DataGridViewComboBoxColumn : null;
+                Check("分组窗配方列是下拉且选项来自配方库",
+                    gRecipeCol != null && gRecipeCol.Items.Count == 2);
+            }
+            finally { groupForm.Dispose(); }
+
             // ── 倒计时格式与剩余秒数（面板延时/烧屏时间改倒计时显示）──
             Check("[倒计时] 格式 04:49:22（4小时49分22秒）",
                 AgingSequencer.FormatCountdown(4 * 3600 + 49 * 60 + 22) == "04:49:22");

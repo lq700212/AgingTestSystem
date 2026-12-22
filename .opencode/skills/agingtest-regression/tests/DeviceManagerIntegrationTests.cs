@@ -234,6 +234,41 @@ namespace AgingTestSystem.Tests
                 }
             }
 
+            /// <summary>
+            /// 按寄存器分组批量写（Fake 版：逐点写，模拟真实实现的"整批失败"注入语义）：
+            /// _throwOnWrite=true 时整批判失败（真实实现按寄存器失败，
+            /// 耦合器掉线时本来就是整片失败，这个粒度对得上）。
+            /// </summary>
+            public bool[] WriteOutputsGrouped(int[] outputIds, bool[] states)
+            {
+                GroupedWriteCalls++;
+                int n = outputIds == null ? 0 : outputIds.Length;
+                var result = new bool[n];
+                if (outputIds == null || states == null || outputIds.Length != states.Length)
+                {
+                    return result;
+                }
+                for (int i = 0; i < n; i++)
+                {
+                    try
+                    {
+                        WriteOutput(outputIds[i], states[i]);
+                        result[i] = true;
+                    }
+                    catch
+                    {
+                        result[i] = false;
+                    }
+                }
+                return result;
+            }
+
+            /// <summary>
+            /// 批量写口被调用的次数（防回退：完成路径必须走批量口，
+            /// 否则 72 台同时到点又变回 288 个串行 Modbus 请求）。
+            /// </summary>
+            public int GroupedWriteCalls { get; private set; }
+
             public bool ReadOutput(int outputId)
             {
                 lock (_lock) return outputId >= 1 && outputId <= _outputs.Length && _outputs[outputId - 1];
@@ -3125,6 +3160,69 @@ namespace AgingTestSystem.Tests
                 Check("[逐台到时] 2号真空阀仍开", io.ReadOutput(ValveOut(config, 2)));
                 Check("[逐台到时] 2号倒计时仍在走（未归零）",
                     dm.GetBarometerData(2).BurnInRemainingSeconds > 0);
+                dm.StopTesting(new[] { 2 });
+
+                // ---------- S28 到期统一下发：走批量口 + 写失败不假完成 ----------
+                // 【为什么要锁】72 台同时到时若逐台写 = 288 个串行 Modbus 请求，
+                // 采集周期只有 1 秒 → 那轮采集被拖长、界面刷新滞后。
+                // 断言"完成路径确实走批量口"，防止以后被改回逐台写。
+                Check("[批量下发] 完成走的是批量写口（不是逐台写）",
+                    io.GroupedWriteCalls > 0);
+
+                // 写失败（耦合器掉线场景）：台必须保持在测，下轮继续尝试，绝不"假完成"
+                dm.SetStationRecipe(3, "R3", -3m, null);
+                dm.SetStationDelayTimes(3, TimeSpan.Zero, TimeSpan.FromSeconds(2));
+                reader.SetPressure(3, -4m);
+                dm.StartTesting(new[] { 3 });
+                Check("[批量下发] 3号上电进入老化",
+                    WaitUntil(() => io.ReadOutput(PowerOut(config, 3)), 3000));
+                io.SetThrowOnWrite(true);
+                try { Thread.Sleep(3000); }
+                finally { io.SetThrowOnWrite(false); }
+                Check("[批量下发] 写失败后台保持在测（不假完成）",
+                    dm.GetTestingStates()[2]);
+                Check("[批量下发] 写失败时输出保持原状（没假关也没假开）",
+                    io.ReadOutput(PowerOut(config, 3)));
+                dm.StopTesting(new[] { 3 });
+
+                // ---------- S29 分组批量下发：两组不同烧屏时长，到时只关对应组 ----------
+                // 客户 Excel 口径："1-10 工位 4H 结束烧屏、11-20 工位 8H 结束烧屏，
+                // 4H 后只关 1-10，不能关 11-20"。这里按秒级等比缩小：
+                // 1号组烧屏3秒、2号组烧屏30秒，验证"到时只关自己那组"。
+                var recipeShort = new RecipeConfig
+                {
+                    Name = "4小时",
+                    BurnInTime = TimeSpan.FromSeconds(3),
+                    DelayTime = TimeSpan.Zero,
+                    NegativePressure = -3m
+                };
+                var recipeLong = new RecipeConfig
+                {
+                    Name = "8小时",
+                    BurnInTime = TimeSpan.FromSeconds(30),
+                    DelayTime = TimeSpan.Zero,
+                    NegativePressure = -3m
+                };
+                int appliedShort = dm.ApplyStationRecipes(new[] { 1 }, recipeShort);
+                int appliedLong = dm.ApplyStationRecipes(new[] { 2 }, recipeLong);
+                Check("[分组下发] 两组各应用1台",
+                    appliedShort == 1 && appliedLong == 1);
+                Check("[分组下发] 1号拿到短时长配方（烧屏3秒）",
+                    dm.GetStationInfo(1).RecipeName == "4小时"
+                    && dm.GetStationInfo(1).BurnInTime == TimeSpan.FromSeconds(3));
+                Check("[分组下发] 2号拿到长时长配方（烧屏30秒）",
+                    dm.GetStationInfo(2).RecipeName == "8小时"
+                    && dm.GetStationInfo(2).BurnInTime == TimeSpan.FromSeconds(30));
+                reader.SetPressure(1, -4m);
+                reader.SetPressure(2, -4m);
+                dm.StartTesting(new[] { 1, 2 });
+                Check("[分组下发] 1号到时完成",
+                    WaitUntil(() => !dm.GetTestingStates()[0], 6000));
+                Check("[分组下发] 1号到时只关自己，2号仍在烧屏",
+                    dm.GetTestingStates()[1]
+                    && io.ReadOutput(PowerOut(config, 2)) && io.ReadOutput(ValveOut(config, 2)));
+                Check("[分组下发] 2号的烧屏时长没被1号覆盖",
+                    dm.GetStationInfo(2).BurnInTime == TimeSpan.FromSeconds(30));
                 dm.StopTesting(new[] { 2 });
             }
             finally { try { dm.StopAll(); } catch { } try { dm.Dispose(); } catch { } }

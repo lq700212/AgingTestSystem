@@ -79,6 +79,11 @@ namespace AgingTestSystem.Dialogs
         private ToolTip _tip;
 
         /// <summary>
+        /// 【分组设置…】按钮（纯代码创建，见 SetupGroupButton；存字段便于回归反射探针）。
+        /// </summary>
+        private Sunny.UI.UIButton _btnGroupRecipe;
+
+        /// <summary>
         /// 显示模式行是否显示（构造时按开关定死，Fill 认它。
         /// 不读 cmb.Visible——窗体没 Show 时 Visible 读恒 false，读它下拉永远是空的）。
         /// </summary>
@@ -132,6 +137,53 @@ namespace AgingTestSystem.Dialogs
             }
 
             SetupTooltips();
+            SetupGroupButton();
+        }
+
+        /// <summary>
+        /// 在按钮区加一个【分组设置…】按钮（纯代码创建，不改 Designer 文件）。
+        /// </summary>
+        /// <remarks>
+        /// 【为什么单独一个入口】客户场景"1-10 工位 4H、11-20 工位 8H"要一次下发两组不同配方，
+        /// 而本窗的语义是"一个配方 → 所有选中台"，做不到分组。
+        /// 另开一个分组窗做（台号范围 + 配方逐组配、一次应用），
+        /// 本窗保持原语义不变（选一批台、套一个配方）。
+        /// <para>【为什么动态创建而不改 Designer】Designer 文件由 VS 托管，
+        /// 手写新增控件容易被 VS 重写整段时抹掉；动态创建写在 .cs 里，重写也丢不了。</para>
+        /// </remarks>
+        private void SetupGroupButton()
+        {
+            var btnGroup = new Sunny.UI.UIButton();
+            btnGroup.Name = "btnGroupRecipe";
+            _btnGroupRecipe = btnGroup;   // 存字段：回归可反射探针断言位置/文案（局部变量反射不到）
+            btnGroup.Text = "分组设置…";
+            btnGroup.Font = this.Font;
+            btnGroup.Size = new System.Drawing.Size(130, 30);
+            btnGroup.Location = new System.Drawing.Point(10, 24);
+            btnGroup.Cursor = System.Windows.Forms.Cursors.Hand;
+            btnGroup.Style = Sunny.UI.UIStyle.Custom;
+            btnGroup.FillColor = System.Drawing.Color.DodgerBlue;
+            btnGroup.RectColor = System.Drawing.Color.DodgerBlue;
+            btnGroup.ForeColor = System.Drawing.Color.White;
+            btnGroup.Click += btnGroup_Click;
+            panelButtons.Controls.Add(btnGroup);
+
+            if (_tip != null)
+            {
+                _tip.SetToolTip(btnGroup,
+                    SettingsForm.WrapTooltip(
+                        "按台号范围分组批量设配方：1-10 工位用一个配方、11-20 用另一个，一次下发。" +
+                        "各组按各自的烧屏时长分别到时，只关自己那组（不会一起关）。"));
+            }
+        }
+
+        /// <summary>打开分组批量设置窗（模态：设置期间不能误操作主界面工位）。</summary>
+        private void btnGroup_Click(object sender, EventArgs e)
+        {
+            using (var form = new GroupBatchRecipeForm(_deviceManager, _recipes))
+            {
+                form.ShowDialog(this);
+            }
         }
 
         /// <summary>

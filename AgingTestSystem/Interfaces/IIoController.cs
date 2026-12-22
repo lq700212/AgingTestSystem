@@ -91,6 +91,25 @@ namespace AgingTestSystem.Interfaces
         void WriteOutputs(int[] outputIds, bool[] states);
 
         /// <summary>
+        /// 按寄存器分组批量写输出点（一次读-改-写覆盖同一寄存器里的多个点）
+        /// </summary>
+        /// <param name="outputIds">输出点编号数组（内部连续编号）</param>
+        /// <param name="states">各点目标状态</param>
+        /// <returns>逐点成功标志：true=该点已写入；false=该点所在寄存器读写失败（该点保持原状）</returns>
+        /// <remarks>
+        /// 【为什么要有这个口，而不是直接用 WriteOutputs】
+        /// WriteOutputs 只是循环调 WriteOutput，每次都是"读一次寄存器 → 改 1 个 bit → 写一次"，
+        /// 一次要花 2 个 Modbus 往返。72 台同时到时完成 = 72 台 × 2 点 × 2 往返 = 288 个串行请求，
+        /// 而采集周期只有 1 秒，那一轮采集会被拖长（界面刷新滞后）。
+        /// 本方法按物理寄存器分组（每寄存器 16 路）：同一寄存器只读一次、改完所有目标 bit、写一次，
+        /// 72 台同时到点降到 10 个寄存器 = 20 个请求。
+        /// 【安全性不变】仍然是读-改-写（不会误伤同寄存器的其它通道），
+        /// 且整个读-改-写在同一把锁内完成（与 WriteOutput 同口径，不会和并发写互相丢位）。
+        /// 【失败粒度】按寄存器：某寄存器读写失败 → 该寄存器内的点全部判失败（保持原状，调用方下轮重试）。
+        /// </remarks>
+        bool[] WriteOutputsGrouped(int[] outputIds, bool[] states);
+
+        /// <summary>
         /// 读取单个输出点状态（用于回读确认）
         /// </summary>
         /// <param name="outputId">输出点内部编号（73 ~ 216）</param>

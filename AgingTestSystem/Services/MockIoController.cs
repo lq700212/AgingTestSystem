@@ -236,6 +236,49 @@ namespace AgingTestSystem.Services
         }
 
         /// <summary>
+        /// 按寄存器分组批量写输出点（Mock 版：逐点写，不模拟物理寄存器分组）
+        /// </summary>
+        /// <remarks>
+        /// Mock 只按输出点编号直存直取（不模拟寄存器/备用通道重定向），
+        /// 所以这里的"分组"在 Mock 里等价于逐点写；真实实现的分组收益在
+        /// ModbusTcpIoController.WriteOutputsGrouped（每寄存器一次读一次写）。
+        /// </remarks>
+        /// <param name="outputIds">输出点编号数组</param>
+        /// <param name="states">各点目标状态</param>
+        /// <returns>逐点成功标志</returns>
+        public bool[] WriteOutputsGrouped(int[] outputIds, bool[] states)
+        {
+            int count = outputIds == null ? 0 : outputIds.Length;
+            var result = new bool[count];
+            if (outputIds == null || states == null || outputIds.Length != states.Length)
+            {
+                OnError?.Invoke(this, "输出点编号和状态数量不一致");
+                return result;
+            }
+            if (count == 0) return result;
+            if (!_isConnected)
+            {
+                OnError?.Invoke(this, "设备未连接");
+                return result;
+            }
+
+            for (int i = 0; i < outputIds.Length; i++)
+            {
+                try
+                {
+                    WriteOutput(outputIds[i], states[i]);
+                    result[i] = true;
+                }
+                catch
+                {
+                    result[i] = false;   // 单点失败不连累其它点（与真实实现"按寄存器失败"粒度不同，
+                                         // 但 Mock 只用于开发/测试，不参与现场行为判定）
+                }
+            }
+            return result;
+        }
+
+        /// <summary>
         /// 读取单个输出点状态
         /// 【修复 M7】同 WriteOutput，动态计算输出点合法范围
         /// </summary>

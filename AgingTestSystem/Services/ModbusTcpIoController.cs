@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Net.Sockets;
 using AgingTestSystem.Interfaces;
 using AgingTestSystem.Models;
@@ -382,6 +383,107 @@ namespace AgingTestSystem.Services
             {
                 WriteOutput(outputIds[i], states[i]);
             }
+        }
+
+        /// <summary>
+        /// 按寄存器分组批量写输出点（一次读-改-写覆盖同一寄存器里的多个点）。
+        /// </summary>
+        /// <remarks>
+        /// 【为什么这样写】WriteOutputs 是循环调 WriteOutput，每次"读一次寄存器→改 1 bit→写一次"
+        /// = 2 个 Modbus 往返。72 台同时到时完成 = 72×2 点×2 往返 = 288 个串行请求，
+        /// 而采集周期只有 1 秒 → 那一轮采集被拖长、界面刷新滞后。
+        /// 这里按物理寄存器分组（每寄存器 16 路）：同寄存器只读一次 → 改完所有目标 bit → 写一次，
+        /// 72 台同时到点 = 10 个寄存器 = 20 个请求。
+        /// 【安全口径不变】
+        /// ① 仍是读-改-写：只动本次指定的那几个 bit，同寄存器的其它通道原样保留（不误伤）。
+        /// ② 整个读-改-写在同一把 _syncRoot 锁内完成：和并发写（停止/急停/报警）不会互相丢位。
+        /// ③ 备用通道映射照旧跟随（MapOutputChannel），映射后落在同一 bit 的点以最后一个为准
+        ///    （与逐点写口径相同）。
+        /// 【失败粒度】按寄存器：某寄存器读写失败 → 该寄存器内的点全部判失败（保持原状，调用方下轮重试）。
+        /// </remarks>
+        /// <param name="outputIds">输出点编号数组（TotalInputs+1 ~ TotalInputs+TotalOutputs）</param>
+        /// <param name="states">各点目标状态</param>
+        /// <returns>逐点成功标志（长度与 outputIds 相同）</returns>
+        public bool[] WriteOutputsGrouped(int[] outputIds, bool[] states)
+        {
+            int count = outputIds == null ? 0 : outputIds.Length;
+            var result = new bool[count];
+            if (outputIds == null || states == null || outputIds.Length != states.Length)
+            {
+                OnError?.Invoke(this, "输出点编号和状态数量不一致");
+                return result;
+            }
+            if (count == 0) return result;
+            if (!_isConnected || _config == null || _master == null)
+            {
+                OnError?.Invoke(this, "设备未连接");
+                return result;
+            }
+
+            int outputStart = _config.TotalInputs + 1;
+            int outputEnd = _config.TotalInputs + _config.TotalOutputs;
+
+            // ---- 1) 逐点算物理位置（寄存器地址 + bit），并按寄存器分组 ----
+            var regOf = new ushort[count];
+            var bitOf = new int[count];
+            var groups = new Dictionary<ushort, List<int>>();
+            for (int i = 0; i < count; i++)
+            {
+                int id = outputIds[i];
+                if (id < outputStart || id > outputEnd)
+                {
+                    OnError?.Invoke(this, $"无效的输出点编号: {id}（合法范围 {outputStart}-{outputEnd}）");
+                    continue;   // 非法点不参与分组，结果保持 false（调用方按失败处理）
+                }
+                int bitIndex = id - outputStart;
+                ushort regAddress = (ushort)(_config.IoOutputRegisterStartAddress + (bitIndex / 16));
+                int bit = bitIndex % 16;
+
+                // 【备用通道映射】烧毁通道 → 备用通道（分组必须按映射后的物理位置，
+                // 否则同一物理寄存器会被拆成两组、读两次写两次）。
+                MapOutputChannel(ref regAddress, ref bit);
+
+                regOf[i] = regAddress;
+                bitOf[i] = bit;
+                if (!groups.TryGetValue(regAddress, out List<int> list))
+                {
+                    list = new List<int>();
+                    groups[regAddress] = list;
+                }
+                list.Add(i);
+            }
+
+            // ---- 2) 每个寄存器：读一次 → 改所有目标 bit → 写一次 ----
+            lock (_syncRoot)
+            {
+                foreach (var kv in groups)
+                {
+                    ushort regAddress = kv.Key;
+                    List<int> idxList = kv.Value;
+                    try
+                    {
+                        ushort[] currentRegs = _master.ReadHoldingRegisters(_config.IoUnitId, regAddress, 1);
+                        ushort current = (currentRegs != null && currentRegs.Length > 0) ? currentRegs[0] : (ushort)0;
+                        ushort newValue = current;
+                        foreach (int i in idxList)
+                        {
+                            bool outputState = _config.InvertOutputs ? !states[i] : states[i];
+                            ushort mask = (ushort)(1 << bitOf[i]);
+                            newValue = outputState ? (ushort)(newValue | mask) : (ushort)(newValue & ~mask);
+                        }
+                        _master.WriteSingleRegister(_config.IoUnitId, regAddress, newValue);
+                        foreach (int i in idxList) result[i] = true;
+                    }
+                    catch (Exception ex)
+                    {
+                        // 连接层异常（超时/断网）→ 标记断开，让上层感知并自动重连；
+                        // 该寄存器内的点保持原状（result 仍为 false），调用方下轮重试。
+                        MarkDisconnectedOnFailure(ex);
+                        OnError?.Invoke(this, ex.Message);
+                    }
+                }
+            }
+            return result;
         }
 
         public bool ReadOutput(int outputId)
