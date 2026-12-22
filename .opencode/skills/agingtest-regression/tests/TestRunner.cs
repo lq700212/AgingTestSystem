@@ -4769,13 +4769,16 @@ namespace AgingTestSystem.Tests
                     !ok("VacuumConfirmTimeoutMs", "abc") && !ok("VacuumConfirmTimeoutMs", "")
                     && !ok("VacuumConfirmTimeoutMs", "600001"));
 
-                // 勾选联动（2026-12 客户需求）：重上电间隔 0~600000 毫秒
-                Check("重上电间隔0(直接计时)合法", ok("PowerCycleIntervalMs", "0"));
-                Check("重上电间隔1000合法", ok("PowerCycleIntervalMs", "1000"));
-                Check("重上电间隔上限600000合法", ok("PowerCycleIntervalMs", "600000"));
-                Check("重上电间隔负数拦截", !ok("PowerCycleIntervalMs", "-1"));
-                Check("重上电间隔非整数拦截", !ok("PowerCycleIntervalMs", "abc"));
-                Check("重上电间隔超上限拦截", !ok("PowerCycleIntervalMs", "600001"));
+                // 勾选联动（2026-12 客户需求）只留一个开关项（联动开关）；
+                // 【2.1.2 已删除】原"重上电间隔"配置项：那是把客户"重新开电是为了有明确计时起点"
+                // 误解成"要物理断电重启"后自己派生出来的伪需求参数，已连同物理断电逻辑一并删除。
+                // 回归锁：配置项不许再复活（防止以后又有人"顺手加回来"）。
+                Check("重上电间隔配置项已删除（DeviceConfig 无该属性）",
+                    typeof(DeviceConfig).GetProperty("PowerCycleIntervalMs") == null);
+                var numericKeysDict = (System.Collections.IDictionary)typeof(SettingsForm)
+                    .GetField("_numericKeys", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+                Check("重上电间隔配置项已删除（设置表数值项名单无它）",
+                    numericKeysDict != null && !numericKeysDict.Contains("PowerCycleIntervalMs"));
 
                 // _boolKeys 22 项逐项过校验（防"只加一边"的配置漂移；V1.68 +MesEnabled/MesMockEnabled；V1.69 +SkipVacuum；V1.73 +VentValveEnabled；V1.74 +UsePowerMeter；V1.75 +DisplayModeEnabled；2.0.0 +PressureAlarmEnabled；2.0.0 +MuteAllAlarms；2.0.6 +VacuumAlarmBuzzerEnabled；2.0.7 +FanTempAlarmBuzzerEnabled；2026-12 +SelectAutoVacuumPower）
                 var boolKeys = (HashSet<string>)typeof(SettingsForm).GetField("_boolKeys",

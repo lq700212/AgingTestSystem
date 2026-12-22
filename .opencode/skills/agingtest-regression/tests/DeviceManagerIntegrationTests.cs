@@ -2952,42 +2952,29 @@ namespace AgingTestSystem.Tests
                 Check("[勾选联动] 停止后在测台阀电全关",
                     !io.ReadOutput(ValveOut(config, 1)) && !io.ReadOutput(PowerOut(config, 1)));
 
-                // ---------- S22 预上电台：点开始作业先断电，等效延时到点后重新上电并起算倒计时 ----------
-                config.PowerCycleIntervalMs = 300;   // 断电窗口 300ms（测试用，真实默认 1000ms）
+                // ---------- S22 预上电台：点开始即开始烧屏倒计时（不物理断电重启）----------
+                // 客户口径（2026-12 澄清）："电源关闭后重新开启"是要软件有一个明确的计时起点，
+                // 不是要真的断电重启。所以：真空阀保持开、电保持通电，点开始直接起算倒计时。
                 dm.SetStationRecipe(2, "R2", -3m, null);
-                dm.SetStationDelayTimes(2, TimeSpan.Zero, TimeSpan.FromSeconds(30)); // 延时 0 → 等效延时=断电窗口
+                dm.SetStationDelayTimes(2, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30)); // 延时 30 秒
                 reader.SetPressure(2, -4m);
                 dm.ApplySelectionPower(new[] { 2 }, true);      // 预上电（勾选联动已通电）
                 Check("[勾选联动] 预上电后2号已通电", io.ReadOutput(PowerOut(config, 2)));
 
                 dm.StartTesting(new[] { 2 });
-                Check("[勾选联动] 预上电台点开始先断电（电源关闭）",
-                    !io.ReadOutput(PowerOut(config, 2)));
+                Check("[勾选联动] 预上电台点开始不物理断电（电保持通电）",
+                    io.ReadOutput(PowerOut(config, 2)));
                 Check("[勾选联动] 预上电台点开始真空阀保持开（客户：工位真空不关闭）",
                     io.ReadOutput(ValveOut(config, 2)));
-                Check("[勾选联动] 断电窗口内未重新上电",
-                    !io.ReadOutput(PowerOut(config, 2)));
-                Check("[勾选联动] 等效延时到点后重新上电",
-                    WaitUntil(() => io.ReadOutput(PowerOut(config, 2)), 3000));
-                Check("[勾选联动] 重新上电后真空阀仍开着",
-                    io.ReadOutput(ValveOut(config, 2)));
-                Check("[勾选联动] 重新上电后才进老化计时",
-                    dm.GetBarometerData(2).Status == DeviceStatus.Testing);
+                Check("[勾选联动] 预上电台点开始直接进老化计时（不等延时）",
+                    WaitUntil(() => dm.GetBarometerData(2).Status == DeviceStatus.Testing, 2000));
+                Check("[勾选联动] 预上电台烧屏倒计时已起算（起点=点开始）",
+                    dm.GetBarometerData(2).BurnInRemainingSeconds > 0
+                    && dm.GetBarometerData(2).BurnInRemainingSeconds <= 30);
+                Check("[勾选联动] 预上电台延时倒计时为0（实际没等延时，不显示假等待）",
+                    dm.GetBarometerData(2).DelayRemainingSeconds == 0
+                    || dm.GetBarometerData(2).DelayRemainingSeconds == -1);
                 dm.StopTesting(new[] { 2 });
-
-                // ---------- S23 重上电间隔配 0 = 点开始直接计时（客户认可的等价方案）----------
-                config.PowerCycleIntervalMs = 0;
-                dm.SetStationRecipe(3, "R3", -3m, null);
-                dm.SetStationDelayTimes(3, TimeSpan.Zero, TimeSpan.FromSeconds(30));
-                reader.SetPressure(3, -4m);
-                dm.ApplySelectionPower(new[] { 3 }, true);
-                dm.StartTesting(new[] { 3 });
-                Check("[勾选联动] 间隔0=点开始直接上电（不重新上电）",
-                    io.ReadOutput(PowerOut(config, 3)));
-                Check("[勾选联动] 间隔0=点开始直接进老化计时",
-                    WaitUntil(() => dm.GetBarometerData(3).Status == DeviceStatus.Testing, 2000));
-                dm.StopTesting(new[] { 3 });
-                config.PowerCycleIntervalMs = 300;
 
                 // ---------- S24 倒计时下发：老化中烧屏框显示剩余秒数（逐秒递减）----------
                 dm.SetStationRecipe(4, "R4", -3m, null);

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -384,16 +384,16 @@ namespace AgingTestSystem.Services
         private int[] _readFailCounts;
 
         /// <summary>
-        /// 每台是否处于"勾选联动已通上电、但还没开始老化计时"的预备态
+        /// 每台是否处于"勾选联动已通上电、但还没开始老化计时"的已上电标记
         /// <para>做什么：勾选联动（客户 2026-12 需求）给工位开了真空+电源，
         /// 但那只是"上料后的产品测试"，还没进老化流程。点【开始作业】时，
-        /// 预备态的台要按客户口径"电源关闭后重新开启，并开始烧屏倒计时"处理，
-        /// 这个标记就是告诉启动流程"这台是预上电的，要走断电重启那一套"。</para>
+        /// 已上电的台**直接开始烧屏倒计时**（计时起点=点开始那一刻，真空阀保持开、电不重启），
+        /// 这个标记就是告诉启动流程"这台已经通着电了，不用再等延时"。</para>
         /// <para>为什么不用读硬件输出反推：启动时逐台回读 IO 会多出 72 次网络往返，
         /// 且回读的是"当前物理状态"而非"本软件是否开的"（手工操作也会改变物理状态），
         /// 记软件自己的意图更准。</para>
         /// <para>清理点：启动时消费一次、停止/复位/急停/完成/报警时清零，
-        /// 少清一处就会留下"幽灵预备态"，导致下次启动误走断电重启。</para>
+        /// 少清一处就会留下"幽灵标记"，导致下次启动把这台当成已上电（跳过早该有的延时等待）。</para>
         /// </summary>
         private bool[] _prePoweredStates;
 
@@ -602,7 +602,7 @@ namespace AgingTestSystem.Services
                 _vacuumConfirmTimes = new DateTime[n];
                 _readFailCounts = new int[n];
                 _lastGoodTimes = new DateTime[n];
-                // 勾选联动的"预上电"预备态：重建即全清（换项目/改工位数后旧预备态无意义）
+                // 勾选联动的"已上电"标记：重建即全清（换项目/改工位数后旧标记无意义）
                 _prePoweredStates = new bool[n];
 
                 // 三阶段状态机数组（None=全部未在测试；定格参数先清零）
@@ -1754,8 +1754,8 @@ namespace AgingTestSystem.Services
             foreach (int id in applied)
             {
                 UpdateCachedOutputs(id, selected);
-                // 记录"预上电"预备态：勾选=通了电还没开始老化，点开始作业时按客户口径
-                // "电源关闭后重新开启"处理（取消勾选=收回，不留预备态）。
+                // 记录"已上电"标记：勾选=通了电还没开始老化，点开始作业时**直接开始烧屏倒计时**
+                // （计时起点=点开始那一刻；取消勾选=收回，不留标记）。
                 lock (_stateLock)
                 {
                     if (_prePoweredStates != null && id - 1 < _prePoweredStates.Length)
@@ -2583,14 +2583,14 @@ namespace AgingTestSystem.Services
             RaiseAlarmCleared(new[] { deviceId });
             // 新任务开始：失压标记清零（破空阀关闭已提至批量入口调一次，见 StartTesting）
 
-            // ---- 2.5) 预上电台的电源重启（客户 2026-12 需求）----
-            // 勾选联动已经给这台开了真空+电源（"上料后的产品测试"），点开始作业时
-            // 按客户口径"电源关闭后重新开启，并开始烧屏倒计时"处理：先断电，等一段
-            // 断电窗口后再重新上电，烧屏倒计时从"重新上电那一刻"起算（物理烧屏时长
-            // 与面板倒计时严格对齐）。断电窗口 = max(配方延时, 重上电间隔)：
-            // 配方延时是工艺给的"上电前等待"，重上电间隔是物理上"真正掉电"的等待，
-            // 取大即两个条件都满足才上电。
-            // 【重上电间隔配 0 时】不电重启，等价于"点开始直接计时"——客户确认过的等价方案。
+            // ---- 2.5) 预上电台（勾选联动已通电的台）：点开始即开始烧屏倒计时 ----
+            // 客户口径（2026-12）："点【开始作业】时工位真空不关闭、电源关闭后重新开启，
+            // 并开始烧屏倒计时"——这里的"重新开电"是为了让**软件有一个明确的计时起点**，
+            // 不是要求物理上真的断电再上电（真断电只会让工件闪一下、计数器跳变）。
+            // 所以本实现：真空阀保持开启、电保持通电（不折腾硬件），
+            // 点【开始运行】那一刻直接进老化计时并起算烧屏倒计时。
+            // 【为什么不再做"断电→等间隔→重新上电"】那是把实现细节当成需求，
+            // 还凭空派生出一个"重上电间隔"配置项和一套预备态机制（已删除）。
             // 【为什么真空阀不关】客户明确"工位真空不关闭"：上面写阀=true 就是保持开，
             // 本流程全程不碰阀（阀只在完成/停止/急停/报警时关）。
             bool prePowered = false;
@@ -2600,19 +2600,13 @@ namespace AgingTestSystem.Services
                     && _prePoweredStates != null
                     && deviceId - 1 < _prePoweredStates.Length
                     && _prePoweredStates[deviceId - 1];
-                // 消费掉预备态标记（本次启动已按预上电口径处理过，不能留到下次启动）
+                // 消费掉标记（本次启动已按预上电台口径处理过，不能留到下次启动）
                 if (_prePoweredStates != null && deviceId - 1 < _prePoweredStates.Length)
                 {
                     _prePoweredStates[deviceId - 1] = false;
                 }
             }
             int recipeDelaySecs = (int)Math.Ceiling(delayTime.TotalSeconds);
-            int powerCycleSecs = prePowered
-                ? (int)Math.Ceiling(Math.Max(0, _config.PowerCycleIntervalMs) / 1000.0)
-                : 0;
-            int effectiveDelaySecs = prePowered
-                ? Math.Max(recipeDelaySecs, powerCycleSecs)
-                : recipeDelaySecs;
 
             // ---- 3) 状态进入 Vacuuming，定格参数 ----
             // SkipVacuum=true（机械夹具、无真空管路）→ 直接进 Aging 并立即上电，
@@ -2628,18 +2622,13 @@ namespace AgingTestSystem.Services
             // 秒级口径统一 Ceiling：定格 _sessionDelaySecs 同样 Ceiling 存秒，
             // Round(0.5s)=0 会把 0.5s 误判成延时0（银行家舍入），Ceiling 不足1秒按1秒等，
             // 现场整数秒不受影响（Ceiling(30)=30），启动与执行两侧口径永远一致。
-            // 【预上电台】勾选联动已通上电的台，点开始作业时按客户口径"电源关闭后重新开启"处理：
-            // 不能走"阀电同开直接计时"那条路（那样等于没断电，等效延时落空、倒计时起点不真实）。
-            // 所以预上电台一律走 Vacuuming 等待路径：先断电（下面写 false），
-            // 等 effectiveDelaySecs（=max(配方延时, 重上电间隔)）到点后由采集循环重新上电并起算倒计时。
-            // 重上电间隔配 0 时 effectiveDelaySecs=配方延时；配方延时也为 0 时下节单独处理（直接计时）。
-            bool zeroDelay = !skipVacuum && effectiveDelaySecs <= 0;
-            // 预上电台 + 延时为 0 + 重上电间隔为 0 → 客户认可的等价方案：点开始直接计时，不重新上电。
-            // 这种情况下电源本来就通着（勾选时开的），直接进 Aging 起算倒计时即可。
-            bool prePoweredDirectTiming = prePowered && zeroDelay && powerCycleSecs <= 0;
+            // 【预上电台】勾选联动已通电的台：点开始**直接开始烧屏倒计时**（计时起点=点开始那一刻），
+            // 不等配方延时、不等真空到位——客户要的是"点开始就有明确的计时起点"。
+            // （未勾选的台照旧：延时>0 先开阀等真空+延时，到点再上电起算。）
+            bool zeroDelay = !skipVacuum && recipeDelaySecs <= 0;
             // 启动即上电（阀电同开直接计时）：普通台 延时=0 走这条；
-            // 预上电台只有"直接计时档"也走这条（电本来就是通的，写 true 是幂等的，保证上电动作确实发生过）。
-            bool powerOnAtStart = skipVacuum || prePoweredDirectTiming || (zeroDelay && !prePowered);
+            // 预上电台一律走这条（电本来就通着，写 true 是幂等的，保证"上电"这个动作确实发生过、事件链完整）。
+            bool powerOnAtStart = skipVacuum || prePowered || zeroDelay;
             lock (_stateLock)
             {
                 DateTime now = DateTime.Now;
@@ -2654,8 +2643,9 @@ namespace AgingTestSystem.Services
                 _sessionDurationSecs[deviceId - 1] = durationSecs;
                 // Ceiling 存秒（见上 zeroDelay 口径注释）：不足1秒按1秒等，
                 // 与启动侧判定同口径，0.5s 不会误判成延时0直接双开。
-                // 存"等效延时"（预上电台含重上电间隔），延时倒计时与实际等待严格一致。
-                _sessionDelaySecs[deviceId - 1] = effectiveDelaySecs;
+                // 【预上电台】没有延时等待（点开始直接计时），存 0：
+                // 面板延时框显示 00:00:00，与"实际没等"严格一致（不显示一个不存在的等待）。
+                _sessionDelaySecs[deviceId - 1] = prePowered ? 0 : recipeDelaySecs;
                 _sessionThresholdKPa[deviceId - 1] = thresholdKPa;
                 // SN/配方启动定格：sn/recipeName 已含断电恢复覆盖（overrideParams），
                 // 存谁=这轮任务归属谁；中途重绑只改 StationInfo 不动这里（现值/定格分叉点）。
@@ -2669,11 +2659,12 @@ namespace AgingTestSystem.Services
             }
             _rules.ResetStation(deviceId);   // 清规则持续计时（旧任务不带到新任务）
 
-            if (skipVacuum || prePoweredDirectTiming || (zeroDelay && !prePowered))
+            if (powerOnAtStart)
             {
                 // 启动即上电：阀照开（管路阀动作保持一致），载台立即上电。
-                // 【预上电台·直接计时档】勾选联动已经通着电，点开始直接开始计时（客户认可的等价方案）：
-                // 这里再写一次 true 是幂等的（保证"上电"这个动作确实发生过、事件链完整）。
+                // 【预上电台】勾选联动已经通着电，点开始直接开始烧屏倒计时（客户口径：
+                // "点开始即开始烧屏倒计时"，不物理断电重启）；这里再写一次 true 是幂等的
+                // （保证"上电"这个动作确实发生过、事件链完整）。
                 // 【大扫荡】写失败清状态再抛（调用方隔离记事件；不清理会"阀没开但已进 Aging 计时"）。
                 // 延时0回滚到 Vacuuming 后，下轮 ShouldPowerOn 短路 true（delay≤0 不等真空），
                 // 立即重试上电，语义与启动双开一致。
@@ -2710,10 +2701,15 @@ namespace AgingTestSystem.Services
                         "策略 SkipVacuum=true：未验证吸附即上电！已确认产品机械固定，压力报警同步豁免",
                         sn: sn, recipe: recipeName, result: "");
                 }
-                else if (prePoweredDirectTiming)
+                else if (prePowered)
                 {
+                    // 预上电台（勾选联动已通电）：点开始直接开始烧屏倒计时，真空阀保持开启。
+                    // 【不再物理断电】客户那句"电源关闭后重新开启"要的是"软件有明确的计时起点"，
+                    // 不是要真的断电重启（真断电只会让工件闪一下、计数器跳变，还白等一个间隔）。
+                    // 电本来就通着（上面写的 true 是幂等的），这里补一条事件让现场看得见起点。
                     TestEventLogger.Write(_currentLotNumber, deviceId, "启动上电",
-                        "勾选联动已通电：点开始直接开始烧屏倒计时（不重新上电，客户认可的等价方案）",
+                        "勾选联动已通电：点开始即开始烧屏倒计时（计时起点=此刻；真空阀全程保持开启，" +
+                        "电保持通电不重启）",
                         sn: sn, recipe: recipeName, result: "");
                 }
                 else
@@ -2724,49 +2720,10 @@ namespace AgingTestSystem.Services
                         sn: sn, recipe: recipeName, result: "");
                 }
             }
-            else if (prePowered)
-            {
-                // 预上电台的"电源关闭后重新开启"（客户 2026-12 需求）：
-                // 勾选联动已经给这台通了电，点开始作业时先断电，等效延时到点后由采集循环重新上电。
-                // 【为什么这里要显式断电】不写这一步，载台就一直通着，
-                // 等效延时（重上电间隔）形同虚设，倒计时起点也不真实（产品实际从勾选那刻就在点亮）。
-                // 【为什么真空阀不关】客户明确"工位真空不关闭"：上面已写阀=true，全程不碰阀。
-                try
-                {
-                    _ioController.WriteOutput(
-                        _config.TotalInputs + _config.TotalBarometers + deviceId, false);
-                }
-                catch
-                {
-                    // 断电写失败：清状态再抛（调用方隔离记事件），不留在"说在测、其实还通电"的半状态。
-                    lock (_stateLock)
-                    {
-                        _testingStates[deviceId - 1] = false;
-                        _testPhases[deviceId - 1] = AgingPhase.None;
-                        _testStartTimes[deviceId - 1] = DateTime.MinValue;
-                        _valveOpenTimes[deviceId - 1] = DateTime.MinValue;
-                        _vacuumConfirmTimes[deviceId - 1] = DateTime.MinValue;
-                        _sessionDurationSecs[deviceId - 1] = 0;
-                        _sessionDelaySecs[deviceId - 1] = 0;
-                        _sessionThresholdKPa[deviceId - 1] = _config.AlarmPressureThresholdKPa;
-                        _sessionSn[deviceId - 1] = "";
-                        _sessionRecipe[deviceId - 1] = "";
-                        _sessionSkipVacuum[deviceId - 1] = false;
-                        _lastAlarmStates[deviceId - 1] = false;
-                        _lossNoted[deviceId - 1] = false;
-                        _readFailCounts[deviceId - 1] = 0;
-                    }
-                    throw;
-                }
-                TestEventLogger.Write(_currentLotNumber, deviceId, "启动断电",
-                    $"勾选联动已通电：按工艺先断电，等 {effectiveDelaySecs} 秒后重新上电并开始烧屏倒计时" +
-                    "（配方延时与重上电间隔取大；真空阀全程保持开启）",
-                    sn: sn, recipe: recipeName, result: "");
-            }
 
             TestEventLogger.Write(_currentLotNumber, deviceId, "启动",
                 (prePowered
-                    ? "启动老化测试（勾选联动已通电：先断电，等效延时到点后重新上电并开始烧屏倒计时；真空阀全程保持开启）"
+                    ? "启动老化测试（勾选联动已通电：点开始即开始烧屏倒计时，计时起点=此刻；真空阀全程保持开启，电不重启）"
                     : (powerOnAtStart
                         ? (skipVacuum
                             ? "启动老化测试（跳过抽真空，直接上电计时）"
@@ -2844,7 +2801,7 @@ namespace AgingTestSystem.Services
                     _readFailCounts[deviceId - 1] = 0;          // 与 Reset/StopAll 对齐，停机不留通讯计数
                     _lastAlarmStates[deviceId - 1] = false;     // 与 Reset/StopAll 对齐，停机清报警边沿
                     _lossNoted[deviceId - 1] = false;           // 与 Reset/StopAll 对齐，清失压保持标记
-                    _prePoweredStates[deviceId - 1] = false;    // 勾选联动预备态同步清（停机后不再是"预上电"台）
+                    _prePoweredStates[deviceId - 1] = false;    // 勾选联动已上电标记同步清（停机后不再是"预上电"台）
                 }
                 _rules.ResetStation(deviceId);   // 清规则持续计时
 
@@ -2930,7 +2887,7 @@ namespace AgingTestSystem.Services
                     _readFailCounts[deviceId - 1] = 0;
                     _lastAlarmStates[deviceId - 1] = false;
                     _lossNoted[deviceId - 1] = false;   // 清失压保持标记
-                    _prePoweredStates[deviceId - 1] = false;   // 勾选联动预备态同步清（复位后不再是"预上电"台）
+                    _prePoweredStates[deviceId - 1] = false;   // 勾选联动已上电标记同步清（复位后不再是"预上电"台）
                 }
                 _rules.ResetStation(deviceId);   // 清规则持续计时
                 resetOkIds.Add(deviceId);
@@ -3419,7 +3376,7 @@ namespace AgingTestSystem.Services
                     _sessionSkipVacuum[i] = false;   // 【大扫荡】SkipVacuum 定格同步清
                     _lastAlarmStates[i] = false;
                     _lossNoted[i] = false;   // 清失压保持标记
-                    _prePoweredStates[i] = false;   // 勾选联动预备态同步清（急停后不再是"预上电"台）
+                    _prePoweredStates[i] = false;   // 勾选联动已上电标记同步清（急停后不再是"预上电"台）
                     _rules.ResetStation(i + 1);   // 清规则持续计时
                 }
             }
@@ -4698,9 +4655,13 @@ namespace AgingTestSystem.Services
         /// 按物理寄存器分组后（每寄存器 16 路）= 10 个寄存器 = 20 个请求。
         /// 【口径不变】仍是"先写后清"：写成功的台才清状态机、才记完成事件；
         /// 写失败的台保持在测、下轮继续尝试（不"假完成"）。
-        /// 【失败粒度】按寄存器：某寄存器读写失败 → 该寄存器内的台都判失败。
-        /// 实际现场写失败基本是耦合器掉线（整片都失败），按寄存器连累是合理的；
-        /// 宁可多留几台下轮重试，也不能出现"软件以为关了、硬件还开着"的软硬分叉。
+        /// 【失败粒度：批量只是快路径，失败一律退回逐台重试】
+        /// 批量写的失败粒度是"按寄存器"（同一寄存器的点共用一次读写），
+        /// 理论上一次失败会连累同寄存器内的其它台。这比逐台写"放宽"了语义，
+        /// 所以批量失败时对失败点**逐台重试一次**（单点写），
+        /// 把最终判定粒度还原成"一台失败不连累别人"。
+        /// 代价只出现在异常路径（正常路径 0 额外请求），
+        /// 换来的是"批量"这个性能优化不会偷偷放宽任何失败语义。
         /// </remarks>
         private void CompletePendingDevices(List<PendingCompletion> pending)
         {
@@ -4727,6 +4688,42 @@ namespace AgingTestSystem.Services
             {
                 // 兜底：批量口本身抛异常（实现层已各自吞掉连接异常，这里防意外）→ 整批判失败
                 System.Diagnostics.Debug.WriteLine($"[完成] 批量下电关阀异常: {ex.Message}");
+            }
+
+            // 批量失败点逐台重试（单点写）：把失败粒度还原成"一台失败不连累同寄存器其它台"。
+            // 【为什么必须重试】批量读写失败通常是整个寄存器/整个连接的问题，
+            // 但"某一路单独坏"（接触不良、单点故障）也会让整组失败；
+            // 不重试就会把好的一起判死（软件误以为这些台还在烧，实际已断电）。
+            for (int i = 0; i < n; i++)
+            {
+                bool valveOk = ok != null && ok.Length > i * 2 && ok[i * 2];
+                bool powerOk = ok != null && ok.Length > i * 2 + 1 && ok[i * 2 + 1];
+                if (valveOk && powerOk) continue;
+
+                int valveId = outputIds[i * 2];
+                int powerId = outputIds[i * 2 + 1];
+                if (!valveOk)
+                {
+                    try { _ioController.WriteOutput(valveId, false); valveOk = true; }
+                    catch (Exception ex)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"[完成] 台{pending[i].DeviceId}关阀重试失败: {ex.Message}");
+                    }
+                }
+                if (!powerOk)
+                {
+                    try { _ioController.WriteOutput(powerId, false); powerOk = true; }
+                    catch (Exception ex)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"[完成] 台{pending[i].DeviceId}断电重试失败: {ex.Message}");
+                    }
+                }
+                // 重试结果写回（供下面的逐台判定用）
+                if (ok != null && ok.Length > i * 2 + 1)
+                {
+                    ok[i * 2] = valveOk;
+                    ok[i * 2 + 1] = powerOk;
+                }
             }
 
             for (int i = 0; i < n; i++)
@@ -4805,7 +4802,7 @@ namespace AgingTestSystem.Services
                 _sessionRecipe[deviceId - 1] = "";
                 _sessionSkipVacuum[deviceId - 1] = false;   // 【大扫荡】SkipVacuum 定格同步清
                 _lossNoted[deviceId - 1] = false;   // 完成即任务结束，清失压保持标记
-                _prePoweredStates[deviceId - 1] = false;   // 勾选联动预备态同步清（完成即任务结束）
+                _prePoweredStates[deviceId - 1] = false;   // 勾选联动已上电标记同步清（完成即任务结束）
             }
 
             // 记录完成事件（Q22 策略化：AutoPass=标PASS（现状）；
@@ -4956,7 +4953,7 @@ namespace AgingTestSystem.Services
                 _sessionSn[deviceId - 1] = "";
                 _sessionRecipe[deviceId - 1] = "";
                     _sessionSkipVacuum[deviceId - 1] = false;   // 【大扫荡】SkipVacuum 定格同步清
-                    _prePoweredStates[deviceId - 1] = false;   // 勾选联动预备态同步清（报警即任务结束）
+                    _prePoweredStates[deviceId - 1] = false;   // 勾选联动已上电标记同步清（报警即任务结束）
             }
             _rules.ResetStation(deviceId);   // 清规则持续计时（报警即任务结束，不带到下次启动）
 

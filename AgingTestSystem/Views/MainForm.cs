@@ -1271,11 +1271,6 @@ namespace AgingTestSystem.Views
             {
                 config.SelectAutoVacuumPower = selectAutoPower;
             }
-            // 开始作业时预上电台"断电后重新上电"的等待毫秒数；0=点开始直接计时（客户认可的等价方案）。
-            if (int.TryParse(System.Configuration.ConfigurationManager.AppSettings["PowerCycleIntervalMs"], out int powerCycleMs))
-            {
-                config.PowerCycleIntervalMs = Math.Max(0, powerCycleMs);
-            }
 
             // MES 对接（机器级：开关/URL/超时/鉴权/重试；触发器/映射/静态字段跟项目，
             // 由下面的 ApplyOverlay 从 Policy.json 覆盖——非法字符串同样兜底缺省）。
