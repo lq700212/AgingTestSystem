@@ -12,6 +12,9 @@
     <FileAlignment>512</FileAlignment>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
     <Deterministic>true</Deterministic>
+    <!-- 授权核 KxSecurityNative.dll 是 x64 原生库（kaleidoscope V2.10.10 起），
+         主程序必须按 64 位进程运行才能加载（AnyCPU + Prefer32Bit=false）。 -->
+    <Prefer32Bit>false</Prefer32Bit>
     <!-- 指定应用设计器文件夹，VS设计器依赖此属性定位 AssemblyInfo.cs -->
     <AppDesignerFolder>Properties</AppDesignerFolder>
     <!-- 【修复 L2】指定应用程序清单文件，启用 DPI 感知 -->
@@ -83,6 +86,32 @@
     <Reference Include="System.Configuration" />
     <Reference Include="WindowsBase" />
   </ItemGroup>
+  <!-- 通讯/授权子模块（ThirdParty/kaleidoscope，net472 源文件工程）：软件授权门禁
+       Kaleidoscope.Security（LicenseGate/LicenseCodec）+ 其基础层 Kaleidoscope.Core。
+       ProjectReference 让 MSBuild 自动先构建子模块并把两个 dll 拷到输出目录；
+       子模块代码不修改，宿主侧只通过 Services/SoftwareActivation.cs 接线。 -->
+  <ItemGroup>
+    <ProjectReference Include="..\ThirdParty\kaleidoscope\Kaleidoscope.Core\Kaleidoscope.Core.csproj">
+      <Project>{33333333-4444-5555-6666-777777777777}</Project>
+      <Name>Kaleidoscope.Core</Name>
+    </ProjectReference>
+    <ProjectReference Include="..\ThirdParty\kaleidoscope\Kaleidoscope.Security\Kaleidoscope.Security.csproj">
+      <Project>{55555555-6666-7777-8888-999999999999}</Project>
+      <Name>Kaleidoscope.Security</Name>
+    </ProjectReference>
+  </ItemGroup>
+  <!-- 原生授权核 KxSecurityNative.dll（x64）：KxNative 只从进程 BaseDirectory 加载它，
+       exe 同目录必须带（缺 DLL = 授权按未激活锁定）。BeforeTargets=Build 触发
+       scripts/build-native.ps1 按 $(Configuration) 编出/校验，Content 随构建拷进输出目录。 -->
+  <ItemGroup>
+    <Content Include="..\native\KxSecurityNative\bin\$(Configuration)\KxSecurityNative.dll">
+      <Link>KxSecurityNative.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+  <Target Name="BuildNativeSecurity" BeforeTargets="Build">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\scripts\build-native.ps1&quot; -Configuration $(Configuration)" />
+  </Target>
   <ItemGroup>
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="Models\BarometerData.cs" />

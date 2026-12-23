@@ -90,7 +90,7 @@ namespace AgingTestSystem.Views
             this.toolStripStatusLabelScanner = new System.Windows.Forms.ToolStripStatusLabel();
             this.toolStripStatusLabelTime = new System.Windows.Forms.ToolStripStatusLabel();
             this.timerTime = new System.Windows.Forms.Timer(this.components);
-            this.hashTimer = new System.Windows.Forms.Timer(this.components);
+            this.licenseTimer = new System.Windows.Forms.Timer(this.components);
             this.fanLongPressTimer = new System.Windows.Forms.Timer(this.components);
             this.rootScrollPanel.SuspendLayout();
             this.tableLayoutPanelMain.SuspendLayout();
@@ -772,10 +772,10 @@ namespace AgingTestSystem.Views
             this.timerTime.Interval = 1000;
             this.timerTime.Tick += new System.EventHandler(this.timerTime_Tick);
             // 
-            // hashTimer
+            // licenseTimer
             //
-            this.hashTimer.Interval = 3600000;
-            this.hashTimer.Tick += new System.EventHandler(this.HashTimer_Tick);
+            this.licenseTimer.Interval = 3600000;
+            this.licenseTimer.Tick += new System.EventHandler(this.LicenseTimer_Tick);
             //
             // fanLongPressTimer（温度标签长按 → 定点校准窗；放 components 容器自动释放）
             //
@@ -921,8 +921,8 @@ namespace AgingTestSystem.Views
         private System.Windows.Forms.ToolStripStatusLabel toolStripStatusLabelTime;
         /// <summary>时间更新定时器</summary>
         private System.Windows.Forms.Timer timerTime;
-        /// <summary>授权计时器（V1.87：1 小时一格，与 HJVision 的 HashTimer 一致）</summary>
-        private System.Windows.Forms.Timer hashTimer;
+        /// <summary>授权巡检计时器（每小时一次：刷新状态，失效置灰用户权限入口并提示）</summary>
+        private System.Windows.Forms.Timer licenseTimer;
         /// <summary>温度标签长按计时器（按住 600ms 弹定点校准窗；放 components 容器自动释放）</summary>
         private System.Windows.Forms.Timer fanLongPressTimer;
     }

@@ -70,6 +70,10 @@ $cscArgs = @(
     # V1.62: UiPureHelpers/HistoryCsv/StationCache 等用例直接 new SunnyUI 派生窗体
     # (HistoryRecordForm/RecipeManagerForm/SettingsForm)，编译期必须能解析 UIForm 基类
     "/r:$runDir\SunnyUI.dll",
+    # V2.10.10: SoftActivation 用例直连 Kaleidoscope 授权核（LicenseGate 隔离覆盖点 /
+    # LicenseState / LicenseCodec 设备码关系式）；运行期还需同目录 KxSecurityNative.dll
+    "/r:$runDir\Kaleidoscope.Security.dll",
+    "/r:$runDir\Kaleidoscope.Core.dll",
     '/codepage:65001'
 )
 & $csc @cscArgs

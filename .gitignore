@@ -47,10 +47,10 @@ RememberedLogin.json
 # 在测任务快照（断电恢复用，V1.59 起程序运行时自动生成/删除）
 TestSession.json
 
-# ===== 软件激活运行时文件（V1.87 起：与 HJVision 同源，跟机器，绝不入库） =====
-# MainSetting.ini：程序目录下的 [RunHash] RunHash1（设备绑定）/ RunHash2（运行计数），
-# 出厂由厂商按设备ID手写两键；含客户机器信息，入库即泄露且新机拷走即乱。
-MainSetting.ini
+# ===== 软件激活运行时文件（V2.10.10 起：Kaleidoscope 授权核，跟机器，绝不入库） =====
+# MainSetting/：程序目录下的授权目录，内含 LicenseState.ini（激活记录 + 防回拨水位）
+# 与注册表水位配套；含客户机器指纹与激活码，入库即泄露且新机拷走即乱。
+MainSetting/
 
 # ===== 发版产物（V1.88.10 起：obfuscated_release.ps1 产物，含混淆 exe/pdb/Mapping，绝不入库） =====
 # release/<版本>-obf/ 下"包"发客户、"归档"内部留底；二进制 + 客户现场信息，入库又大又泄密。

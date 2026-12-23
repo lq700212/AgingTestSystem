@@ -19,7 +19,7 @@
 //   12d. RuleExprV169            —— 规则表达式解析求值 + 规则表 + 执行器（假时钟）
 //   12e. ProcessPolicyV170          —— 流程图静态文本 + 布局存取（纯函数，零 UI）
 //   12f. PowerReportV174          —— 电流骨架(Mock/桩/接线/规则变量) + 报表列 + 显示字典
-//   12g. SoftActivation           —— 软件激活（HJVision 同源：Encrypt 方程 + 计数格 + 激活比对 + ini 往返 + 激活窗构造）
+//   12g. SoftActivation           —— 软件授权（Kaleidoscope 授权核：产品身份/设备码/错码拒绝/文案/边沿事件/激活窗构造）
 //   12h. PolicyPresetV185          —— 预置策略 A/B/C（套用/探测纯函数 + 名单/口径/安全锁 + UI 预置行回显）
 //   12i. PolicyNodeComboV1851      —— 节点选项框按预置下拉口径统一（下拉实测拉宽 + 悬停全文 + 切节点清表）
 //   12j. DeployDiagV188_9           —— 调试部署诊断：启动版本水印纯函数 + 崩溃日志文件名/正文/落盘（含null/非Exception兜底）
@@ -4292,247 +4292,282 @@ namespace AgingTestSystem.Tests
         }
 
         // =====================================================================
-        // 12g. SoftActivation —— 软件激活（V1.87：与 HJVision 同源，同一套《获取激活码》工具）。
-        //     Encrypt 与 HJVision MainForm.Encrypt / 工具 Form1.Encrypt 逐字节一致
-        //     （RFC1321 标准向量 pin 住算法本身，关系式锁住"工具算的码本软件认"）；
-        //     判定全是纯函数（字符串进出，不碰 WMI/真实 ini）；
-        //     ini 读写走显式 path 进隔离临时目录（EnterCleanDir），不碰真实 MainSetting.ini；
+        // 12g. SoftActivation —— 软件授权（Kaleidoscope 授权核 / KxSecurityNative.dll）。
+        //     宿主接线层 SoftwareActivation 只做产品身份注入 / 文案 / 边沿事件；
+        //     判定、验签、指纹、防回拨水位全在子模块 LicenseGate + native（不在此重写）。
+        //     隔离口径：StateIniPathOverride 指临时目录、RegRootOverride 指临时注册表根
+        //     （finally 还原），不碰真实 LicenseState.ini 与 HKCU 水位；
+        //     Debug 构建有 90 天自动授权兜底，未激活用例用 KX_DEV_LICENSE=0 关掉兜底。
         //     激活窗只构造不 Show（未 Show 不点按钮，直接调私有 handler，V1.86 先例）。
         // =====================================================================
         private static void SoftActivationTests()
         {
-            const string cpu = "BFEBFBFF000906A9";   // 固定假 CPU：公式不断言真机 WMI，只锁方程
+            // ── 产品身份常量（与 native 产品表 / csproj 依赖一致） ──
+            Check("产品ID=0x4154",
+                Services.SoftwareActivation.ProductId == 0x4154);
+            Check("产品名=AgingTestSystem",
+                Services.SoftwareActivation.ProductName == "AgingTestSystem");
+            Check("设备码前缀=AGING",
+                Services.SoftwareActivation.DeviceCodePrefix == "AGING");
+            Check("注册表根=Software\\AgingTestSystem\\License",
+                Services.SoftwareActivation.RegRoot == @"Software\AgingTestSystem\License");
 
-            // ── Encrypt：RFC1321 标准向量（MD5("")/MD5("a") 取前 15 字节 hex） ──
-            Check("Encrypt空串",
-                Services.SoftwareActivation.Encrypt("") == "d41d8cd98f00b204e9800998ecf842");
-            Check("Encrypt(a)",
-                Services.SoftwareActivation.Encrypt("a") == "0cc175b9c0f1b6a831c399e2697726");
-            Check("Encrypt恒30字符",
-                Services.SoftwareActivation.Encrypt(cpu).Length == 30);
+            // ── 库产品表登记（主库常量 + native 产品表同一份身份，签发端与验签端同源） ──
+            Check("库产品ID常量=0x4154",
+                Kaleidoscope.Security.LicenseCodec.ProductAgingTestSystem == 0x4154);
+            Check("库产品前缀常量=AGING",
+                Kaleidoscope.Security.LicenseCodec.DeviceCodePrefixAging == "AGING");
+            Check("库查前缀=AGING",
+                Kaleidoscope.Security.LicenseCodec.GetDeviceCodePrefix(0x4154) == "AGING");
+            Check("库查展示名=AgingTestSystem",
+                Kaleidoscope.Security.LicenseCodec.GetProductName(0x4154) == "AgingTestSystem");
 
-            // ── 公式与工具同源（关系式即兼容契约：工具按同式算，本软件按同式认） ──
-            Check("设备ID码=Encrypt(ID+A)",
-                Services.SoftwareActivation.DeviceIdCode(cpu)
-                == Services.SoftwareActivation.Encrypt(cpu + "A"));
-            Check("设备码=Encrypt(ID+1)",
-                Services.SoftwareActivation.DeviceCode(cpu)
-                == Services.SoftwareActivation.Encrypt(cpu + "1"));
-            Check("永久标记=Encrypt(ID+ALL)",
-                Services.SoftwareActivation.PermanentMark(cpu)
-                == Services.SoftwareActivation.Encrypt(cpu + "ALL"));
-            Check("30天起点=Encrypt(ID+0)",
-                Services.SoftwareActivation.TrialStartMark(cpu)
-                == Services.SoftwareActivation.Encrypt(cpu + "0"));
-            string dev = Services.SoftwareActivation.DeviceCode(cpu);
-            Check("30天码=Encrypt(设备码+30)",
-                Services.SoftwareActivation.Code30(dev)
-                == Services.SoftwareActivation.Encrypt(dev + "30"));
-            Check("永久码=Encrypt(设备码+ALL)",
-                Services.SoftwareActivation.CodePermanent(dev)
-                == Services.SoftwareActivation.Encrypt(dev + "ALL"));
-
-            // ── 激活比对：先永久后 30 天，对不上静默（与 HJVision 激活_Click 对齐） ──
-            Check("永久码认出",
-                Services.SoftwareActivation.VerifyActivationCode(
-                    Services.SoftwareActivation.CodePermanent(dev), dev)
-                == Services.SoftwareActivation.ActivationKind.Permanent);
-            Check("30天码认出",
-                Services.SoftwareActivation.VerifyActivationCode(
-                    Services.SoftwareActivation.Code30(dev), dev)
-                == Services.SoftwareActivation.ActivationKind.ThirtyDays);
-            Check("错码无操作",
-                Services.SoftwareActivation.VerifyActivationCode("000000000000000000000000000000", dev)
-                == Services.SoftwareActivation.ActivationKind.None);
-            Check("空输入无操作",
-                Services.SoftwareActivation.VerifyActivationCode("", dev)
-                == Services.SoftwareActivation.ActivationKind.None);
-            Check("空设备码无操作",
-                Services.SoftwareActivation.VerifyActivationCode(
-                    Services.SoftwareActivation.Code30(dev), "")
-                == Services.SoftwareActivation.ActivationKind.None);
-
-            // ── 设备绑定：RunHash1 == Encrypt(设备ID + "A") ──
-            Check("绑定对上",
-                Services.SoftwareActivation.IsDeviceBound(
-                    Services.SoftwareActivation.DeviceIdCode(cpu), cpu));
-            Check("绑定错位",
-                !Services.SoftwareActivation.IsDeviceBound(
-                    Services.SoftwareActivation.DeviceIdCode("OTHERCPU"), cpu));
-            Check("空RunHash1=新设备",
-                !Services.SoftwareActivation.IsDeviceBound("", cpu));
-
-            // ── 计数格：0..839 找格，768 以下有效 ──
-            Check("第0格找到",
-                Services.SoftwareActivation.FindSlot(
-                    Services.SoftwareActivation.Encrypt(cpu + "0"), cpu) == 0);
-            Check("第767格找到",
-                Services.SoftwareActivation.FindSlot(
-                    Services.SoftwareActivation.Encrypt(cpu + "767"), cpu) == 767);
-            Check("第839格找到",
-                Services.SoftwareActivation.FindSlot(
-                    Services.SoftwareActivation.Encrypt(cpu + "839"), cpu) == 839);
-            Check("840之外找不到",
-                Services.SoftwareActivation.FindSlot(
-                    Services.SoftwareActivation.Encrypt(cpu + "840"), cpu) == -1);
-            Check("乱串找不到",
-                Services.SoftwareActivation.FindSlot("zzzz", cpu) == -1);
-            Check("0与767有效/768与-1无效",
-                Services.SoftwareActivation.IsSlotValid(0)
-                && Services.SoftwareActivation.IsSlotValid(767)
-                && !Services.SoftwareActivation.IsSlotValid(768)
-                && !Services.SoftwareActivation.IsSlotValid(-1));
-            Check("0格剩30天", Services.SoftwareActivation.SlotDaysLeft(0) == 30);
-            Check("24格剩29天", Services.SoftwareActivation.SlotDaysLeft(24) == 29);
-
-            // ── 综合判定：先设备、再永久、再计数 ──
-            int slot;
-            int days;
-            Check("未绑定=新设备",
-                Services.SoftwareActivation.ComputeStatus("nope",
-                    Services.SoftwareActivation.Encrypt(cpu + "0"), cpu, out slot, out days)
-                == Services.SoftwareActivation.ActivationStatus.NewDevice);
-            Check("永久",
-                Services.SoftwareActivation.ComputeStatus(
-                    Services.SoftwareActivation.DeviceIdCode(cpu),
-                    Services.SoftwareActivation.PermanentMark(cpu), cpu, out slot, out days)
-                == Services.SoftwareActivation.ActivationStatus.Permanent);
-            Check("计数有效=试用",
-                Services.SoftwareActivation.ComputeStatus(
-                    Services.SoftwareActivation.DeviceIdCode(cpu),
-                    Services.SoftwareActivation.Encrypt(cpu + "5"), cpu, out slot, out days)
-                == Services.SoftwareActivation.ActivationStatus.InTrial
-                && slot == 5 && days == 30);
-            Check("768格=过期",
-                Services.SoftwareActivation.ComputeStatus(
-                    Services.SoftwareActivation.DeviceIdCode(cpu),
-                    Services.SoftwareActivation.Encrypt(cpu + "768"), cpu, out slot, out days)
-                == Services.SoftwareActivation.ActivationStatus.Expired);
-            Check("找不到=过期",
-                Services.SoftwareActivation.ComputeStatus(
-                    Services.SoftwareActivation.DeviceIdCode(cpu),
-                    "nope", cpu, out slot, out days)
-                == Services.SoftwareActivation.ActivationStatus.Expired);
-            Check("永久文案",
-                Services.SoftwareActivation.StatusText(
-                    Services.SoftwareActivation.ActivationStatus.Permanent, -1, 0)
-                == "激活状态: 永久使用");
-            Check("试用文案带天数",
-                Services.SoftwareActivation.StatusText(
-                    Services.SoftwareActivation.ActivationStatus.InTrial, 5, 30).Contains("30"));
-            Check("过期文案",
-                Services.SoftwareActivation.StatusText(
-                    Services.SoftwareActivation.ActivationStatus.Expired, -1, 0).Contains("已过期"));
-            Check("新设备文案",
-                Services.SoftwareActivation.StatusText(
-                    Services.SoftwareActivation.ActivationStatus.NewDevice, -1, 0).Contains("未绑定"));
-
-            // ── 付费即恢复判定（V1.88.1：只有永久/试用中才解灰，新设备/过期不恢复） ──
-            Check("永久应恢复",
-                Services.SoftwareActivation.ShouldRestoreUserPermission(
-                    Services.SoftwareActivation.ActivationStatus.Permanent));
-            Check("试用中应恢复",
-                Services.SoftwareActivation.ShouldRestoreUserPermission(
-                    Services.SoftwareActivation.ActivationStatus.InTrial));
-            Check("新设备不应恢复",
-                !Services.SoftwareActivation.ShouldRestoreUserPermission(
-                    Services.SoftwareActivation.ActivationStatus.NewDevice));
-            Check("过期不应恢复",
-                !Services.SoftwareActivation.ShouldRestoreUserPermission(
-                    Services.SoftwareActivation.ActivationStatus.Expired));
-
-            // ── ini 往返（隔离目录，不碰真实 MainSetting.ini） ──
+            // ── 隔离现场：覆盖点先记旧值，Setup 注入产品身份，再切临时 ini/注册表根 ──
+            string oldIni = Kaleidoscope.Security.LicenseGate.StateIniPathOverride;
+            string oldReg = Kaleidoscope.Security.LicenseGate.RegRootOverride;
+            string oldDev = Environment.GetEnvironmentVariable("KX_DEV_LICENSE");
             string dir = EnterCleanDir();
-            string ini = Path.Combine(dir, "MainSetting.ini");
-            Services.SoftwareActivation.WriteValueTo(
-                ini, Services.SoftwareActivation.KeyDevice,
-                Services.SoftwareActivation.DeviceIdCode(cpu));
-            Services.SoftwareActivation.WriteValueTo(
-                ini, Services.SoftwareActivation.KeyRuntime,
-                Services.SoftwareActivation.Encrypt(cpu + "3"));
-            string h1;
-            string h2;
-            Services.SoftwareActivation.ReadRunHashFrom(ini, out h1, out h2);
-            Check("ini双键往返",
-                h1 == Services.SoftwareActivation.DeviceIdCode(cpu)
-                && h2 == Services.SoftwareActivation.Encrypt(cpu + "3"));
-            string m1;
-            string m2;
-            Services.SoftwareActivation.ReadRunHashFrom(
-                Path.Combine(dir, "NoSuch.ini"), out m1, out m2);
-            Check("缺文件读空", m1 == "" && m2 == "");
-            // 推进一格 = HJVision Tick 语义（找到 i 就写 i+1）
-            int s = Services.SoftwareActivation.FindSlot(h2, cpu);
-            Services.SoftwareActivation.WriteValueTo(ini,
-                Services.SoftwareActivation.KeyRuntime,
-                Services.SoftwareActivation.Encrypt(cpu + (s + 1).ToString()));
-            Services.SoftwareActivation.ReadRunHashFrom(ini, out h1, out h2);
-            Check("推进一格", Services.SoftwareActivation.FindSlot(h2, cpu) == 4);
-
-            // ── 空模板：缺文件自动建（只建不覆盖，空值=新设备语义） ──
-            string tpl = Path.Combine(dir, "Tpl", "MainSetting.ini");
-            Services.SoftwareActivation.EnsureIniTemplateTo(tpl);
-            Check("缺文件建出模板", File.Exists(tpl));
-            string t1;
-            string t2;
-            Services.SoftwareActivation.ReadRunHashFrom(tpl, out t1, out t2);
-            Check("模板两键读空", t1 == "" && t2 == "");
-            Check("空模板=新设备语义",
-                !Services.SoftwareActivation.IsDeviceBound(t1, cpu));
-            Services.SoftwareActivation.WriteValueTo(tpl,
-                Services.SoftwareActivation.KeyDevice,
-                Services.SoftwareActivation.DeviceIdCode(cpu));
-            Services.SoftwareActivation.EnsureIniTemplateTo(tpl);   // 已有文件再调
-            Services.SoftwareActivation.ReadRunHashFrom(tpl, out t1, out t2);
-            Check("已有文件不覆盖",
-                t1 == Services.SoftwareActivation.DeviceIdCode(cpu));
-
-            // ── 激活窗构造（只构造不 Show，不断言弹窗） ──
-            var fl = typeof(SoftActivation);
-            var flInst = BindingFlags.NonPublic | BindingFlags.Instance;
-            SoftActivation frm = null;
+            string isoIni = Path.Combine(dir, "MainSetting", "LicenseState.ini");
+            string tmpReg = @"Software\AgingTestSystem\LicenseTestTmp";
             try
             {
-                frm = new SoftActivation();
-                var fId = fl.GetField("_txtDeviceId", flInst);
-                var fCode = fl.GetField("_txtDeviceCode", flInst);
-                var fAct = fl.GetField("_txtActivationCode", flInst);
-                var fStatus = fl.GetField("_lblStatus", flInst);
-                var idBox = fId != null ? fId.GetValue(frm) as Sunny.UI.UITextBox : null;
-                var codeBox = fCode != null ? fCode.GetValue(frm) as Sunny.UI.UITextBox : null;
-                var actBox = fAct != null ? fAct.GetValue(frm) as Sunny.UI.UITextBox : null;
-                var statusLbl = fStatus != null ? fStatus.GetValue(frm) as Control : null;
-                Check("无参构造三框齐全",
-                    frm != null && idBox != null && codeBox != null && actBox != null
-                    && statusLbl != null);
-                // V1.88.1：付费即恢复标记——新窗默认 false（打开看看就关不触发主窗重查）
-                Check("新窗未激活成功", frm != null && !frm.ActivatedSuccessfully);
-                if (idBox != null && codeBox != null && statusLbl != null)
+                Services.SoftwareActivation.Setup();
+                Check("Setup注入产品ID",
+                    Kaleidoscope.Security.LicenseGate.HostProductId == 0x4154);
+                Check("Setup注入注册表根",
+                    Kaleidoscope.Security.LicenseGate.RegRootOverride
+                    == Services.SoftwareActivation.RegRoot);
+                // Setup 幂等：再调一次不冲掉测试覆盖点（防主窗启动时序把隔离点盖回真实路径）
+                Kaleidoscope.Security.LicenseGate.StateIniPathOverride = isoIni;
+                Kaleidoscope.Security.LicenseGate.RegRootOverride = tmpReg;
+                Services.SoftwareActivation.Setup();
+                Check("Setup幂等不冲覆盖点",
+                    Kaleidoscope.Security.LicenseGate.StateIniPathOverride == isoIni
+                    && Kaleidoscope.Security.LicenseGate.RegRootOverride == tmpReg);
+
+                // ── 纯函数：付费即恢复判定（只有永久/试用中算有效授权） ──
+                Check("永久应恢复",
+                    Services.SoftwareActivation.ShouldRestoreUserPermission(
+                        Kaleidoscope.Security.LicenseState.Permanent));
+                Check("试用中应恢复",
+                    Services.SoftwareActivation.ShouldRestoreUserPermission(
+                        Kaleidoscope.Security.LicenseState.Trial));
+                Check("未激活不恢复",
+                    !Services.SoftwareActivation.ShouldRestoreUserPermission(
+                        Kaleidoscope.Security.LicenseState.NotActivated));
+                Check("过期不恢复",
+                    !Services.SoftwareActivation.ShouldRestoreUserPermission(
+                        Kaleidoscope.Security.LicenseState.Expired));
+                Check("指纹不符不恢复",
+                    !Services.SoftwareActivation.ShouldRestoreUserPermission(
+                        Kaleidoscope.Security.LicenseState.FingerprintError));
+
+                // ── 设备码：AGING-指纹-挑战-校验（28 字符），同档内恒定 ──
+                string code1;
+                string err1;
+                string code2;
+                string err2;
+                bool ok1 = Services.SoftwareActivation.TryBuildDeviceCode(out code1, out err1);
+                bool ok2 = Services.SoftwareActivation.TryBuildDeviceCode(out code2, out err2);
+                Check("设备码生成成功", ok1, err1);
+                Check("设备码前缀AGING",
+                    ok1 && code1.StartsWith("AGING-", StringComparison.Ordinal), code1);
+                Check("设备码28字符三段",
+                    ok1 && code1.Length == 28 && code1.Split('-').Length == 4, code1);
+                Check("同档设备码恒定",
+                    ok1 && ok2 && code1 == code2, code1 + " / " + code2);
+                string fp8;
+                string fpErr;
+                Check("设备指纹可取",
+                    Kaleidoscope.Security.LicenseGate.TryGetFingerprint(out fp8, out fpErr), fpErr);
+                string challenge = Kaleidoscope.Security.LicenseGate.NewChallenge();
+                Check("挑战值可取", !string.IsNullOrEmpty(challenge));
+                if (ok1 && !string.IsNullOrEmpty(fp8) && !string.IsNullOrEmpty(challenge))
                 {
-                    // 不 Show 直接刷（读真机 WMI + 真实 ini；关系式与机器无关恒成立）
-                    frm.RefreshStatus();
-                    Check("设备码=Encrypt(设备ID+1)",
-                        codeBox.Text == Services.SoftwareActivation.DeviceCode(idBox.Text),
-                        "len=" + (codeBox.Text ?? "").Length);
-                    Check("状态行非空且激活口径",
-                        !string.IsNullOrWhiteSpace(statusLbl.Text)
-                        && statusLbl.Text.StartsWith("激活状态"),
-                        statusLbl.Text);
-                    // 错码点激活：静默无操作不抛（与 HJVision 一致；直接调 handler）
-                    string before = statusLbl.Text;
-                    var actHandler = fl.GetMethod("BtnActivate_Click", flInst);
-                    Check("激活handler存在", actHandler != null);
-                    if (actHandler != null)
+                    // 关系式：设备码=BuildDeviceCode(产品ID, 指纹, 当前挑战)（与厂商签发同源）
+                    Check("设备码=BuildDeviceCode(产品,指纹,挑战)",
+                        code1 == Kaleidoscope.Security.LicenseCodec.BuildDeviceCode(
+                            Services.SoftwareActivation.ProductId, fp8, challenge));
+                }
+
+                // ── 未激活态（关 Debug 兜底）：门禁/文案/错码拒绝 ──
+                Environment.SetEnvironmentVariable("KX_DEV_LICENSE", "0");
+                if (File.Exists(isoIni)) File.Delete(isoIni);
+                Services.SoftwareActivation.Refresh();
+                Check("无激活记录=未激活",
+                    Services.SoftwareActivation.CurrentState
+                    == Kaleidoscope.Security.LicenseState.NotActivated,
+                    Services.SoftwareActivation.CurrentState.ToString());
+                Check("未激活不放行", !Services.SoftwareActivation.IsProductionAllowed);
+                Check("未激活状态文案",
+                    Services.SoftwareActivation.StateText() == "激活状态：未激活",
+                    Services.SoftwareActivation.StateText());
+                Check("未激活短文案",
+                    Services.SoftwareActivation.ShortStatusText() == "授权：未激活",
+                    Services.SoftwareActivation.ShortStatusText());
+                Check("未激活详情非空",
+                    !string.IsNullOrWhiteSpace(Services.SoftwareActivation.DetailText()));
+
+                // 错码：返回中文原因、不落盘、状态不变（激活窗直接展示这个原因）
+                string e1 = Services.SoftwareActivation.TryActivate("错的激活码");
+                Check("错码返回中文原因",
+                    !string.IsNullOrEmpty(e1) && e1.Contains("激活码"), e1);
+                string e2 = Services.SoftwareActivation.TryActivate("");
+                Check("空码返回原因", !string.IsNullOrEmpty(e2), e2);
+                string e3 = Services.SoftwareActivation.TryActivate(new string('A', 128));
+                Check("伪造128位码被验签拦下", !string.IsNullOrEmpty(e3), e3);
+                Check("错码后仍未激活",
+                    Services.SoftwareActivation.CurrentState
+                    == Kaleidoscope.Security.LicenseState.NotActivated);
+                Check("错码不写激活文件", !File.Exists(isoIni));
+
+                // ── 隔离 ini 被篡改/损坏：Refresh 不抛、不放行 ──
+                Directory.CreateDirectory(Path.GetDirectoryName(isoIni));
+                File.WriteAllText(isoIni,
+                    "[License]\r\nFingerprint=DEADBEEF\r\nCode=AAAA\r\n");
+                Services.SoftwareActivation.Refresh();
+                Check("脏记录不放行", !Services.SoftwareActivation.IsProductionAllowed);
+                Check("脏记录状态非可用",
+                    Services.SoftwareActivation.CurrentState
+                    != Kaleidoscope.Security.LicenseState.Permanent
+                    && Services.SoftwareActivation.CurrentState
+                    != Kaleidoscope.Security.LicenseState.Trial,
+                    Services.SoftwareActivation.CurrentState.ToString());
+                Services.SoftwareActivation.ClearActivation();
+                if (File.Exists(isoIni)) File.Delete(isoIni);
+                Services.SoftwareActivation.Refresh();
+                Check("ClearActivation后可回未激活",
+                    Services.SoftwareActivation.CurrentState
+                    == Kaleidoscope.Security.LicenseState.NotActivated,
+                    Services.SoftwareActivation.CurrentState.ToString());
+
+                // ── 状态边沿事件：同值不触发 + 回调里重入 Refresh 不递归 ──
+                int edges = 0;
+                int reentrant = 0;
+                Action<Kaleidoscope.Security.LicenseState, Kaleidoscope.Security.LicenseState>
+                    handler = (oldS, newS) =>
                     {
-                        actBox.Text = "错的激活码";
-                        actHandler.Invoke(frm, new object[] { actBox, EventArgs.Empty });
-                        Check("错码静默（状态不动）", statusLbl.Text == before, statusLbl.Text);
-                        // V1.88.1：错码不写文件也不置位，主窗不会误解灰（成功路径写真实 ini，不进回归）
-                        Check("错码不置成功位", !frm.ActivatedSuccessfully);
+                        edges++;
+                        if (reentrant++ < 1) Services.SoftwareActivation.Refresh();
+                    };
+                Services.SoftwareActivation.StateChanged += handler;
+                try
+                {
+                    Services.SoftwareActivation.Refresh();   // 同值 NotActivated→NotActivated 不触发
+                    Check("同值不触发边沿", edges == 0, "edges=" + edges);
+                    Environment.SetEnvironmentVariable("KX_DEV_LICENSE", oldDev);
+                    Services.SoftwareActivation.Refresh();   // Debug 兜底生效会变 Trial（Release 仍同值）
+                    Check("状态变化触发边沿且防重入", edges <= 1 && reentrant == edges,
+                        "edges=" + edges + " reentrant=" + reentrant);
+                }
+                finally { Services.SoftwareActivation.StateChanged -= handler; }
+
+                // ── 文案前缀（任何状态下激活窗/顶栏口径一致） ──
+                Check("状态文案前缀",
+                    Services.SoftwareActivation.StateText().StartsWith("激活状态："),
+                    Services.SoftwareActivation.StateText());
+                Check("短文案前缀",
+                    Services.SoftwareActivation.ShortStatusText().StartsWith("授权："),
+                    Services.SoftwareActivation.ShortStatusText());
+
+                // ── 激活窗构造（只构造不 Show，不断言弹窗） ──
+                var fl = typeof(SoftActivation);
+                var flInst = BindingFlags.NonPublic | BindingFlags.Instance;
+                SoftActivation frm = null;
+                try
+                {
+                    frm = new SoftActivation();
+                    var fId = fl.GetField("_txtDeviceId", flInst);
+                    var fCode = fl.GetField("_txtDeviceCode", flInst);
+                    var fAct = fl.GetField("_txtActivationCode", flInst);
+                    var fStatus = fl.GetField("_lblStatus", flInst);
+                    var fGrpDev = fl.GetField("_grpDeviceId", flInst);
+                    var idBox = fId != null ? fId.GetValue(frm) as Sunny.UI.UITextBox : null;
+                    var codeBox = fCode != null ? fCode.GetValue(frm) as Sunny.UI.UITextBox : null;
+                    var actBox = fAct != null ? fAct.GetValue(frm) as Sunny.UI.UITextBox : null;
+                    var statusLbl = fStatus != null ? fStatus.GetValue(frm) as Control : null;
+                    var grpDev = fGrpDev != null ? fGrpDev.GetValue(frm) as Control : null;
+                    Check("无参构造三框齐全",
+                        frm != null && idBox != null && codeBox != null && actBox != null
+                        && statusLbl != null && grpDev != null);
+                    // 付费即恢复标记：新窗默认 false（打开看看就关不触发主窗重查）
+                    Check("新窗未激活成功", frm != null && !frm.ActivatedSuccessfully);
+                    // 长错误文案（跨产品码约 42 字）换行后不能压到下面的组框
+                    if (statusLbl != null && grpDev != null)
+                    {
+                        Check("状态行限宽防溢出",
+                            statusLbl.MaximumSize.Width > 0
+                            && statusLbl.MaximumSize.Width <= frm.ClientSize.Width);
+                        Size longSize = statusLbl.GetPreferredSize(
+                            new Size(statusLbl.MaximumSize.Width, 0));
+                        Check("长文案换行不压组框",
+                            statusLbl.Top + longSize.Height <= grpDev.Top,
+                            "h=" + longSize.Height + " top=" + statusLbl.Top
+                            + " grpTop=" + grpDev.Top);
+                    }
+                    if (idBox != null && codeBox != null && actBox != null && statusLbl != null)
+                    {
+                        // 不 Show 直接刷（读真机 WMI + 隔离 ini；设备码走授权核）
+                        frm.RefreshStatus();
+                        Check("设备码显示AGING前缀",
+                            (codeBox.Text ?? "").StartsWith("AGING-", StringComparison.Ordinal),
+                            codeBox.Text);
+                        Check("状态行非空且激活口径",
+                            !string.IsNullOrWhiteSpace(statusLbl.Text)
+                            && statusLbl.Text.StartsWith("激活状态"),
+                            statusLbl.Text);
+                        Check("设备ID已回填",
+                            !string.IsNullOrWhiteSpace(idBox.Text), idBox.Text);
+                        // 错码点激活：显示中文错误、不置成功位（直接调 handler，不弹框）
+                        var actHandler = fl.GetMethod("BtnActivate_Click", flInst);
+                        Check("激活handler存在", actHandler != null);
+                        if (actHandler != null)
+                        {
+                            actBox.Text = "错的激活码";
+                            actHandler.Invoke(frm, new object[] { actBox, EventArgs.Empty });
+                            Check("错码显示中文原因",
+                                !string.IsNullOrWhiteSpace(statusLbl.Text)
+                                && statusLbl.Text != "激活状态：未激活",
+                                statusLbl.Text);
+                            Check("错码不置成功位", !frm.ActivatedSuccessfully);
+                            // 空码：提示先粘贴，不抛
+                            actBox.Text = "";
+                            actHandler.Invoke(frm, new object[] { actBox, EventArgs.Empty });
+                            Check("空码提示先粘贴",
+                                statusLbl.Text == "请先粘贴激活码", statusLbl.Text);
+                        }
                     }
                 }
+                finally { try { if (frm != null) frm.Dispose(); } catch { } }
             }
-            finally { try { if (frm != null) frm.Dispose(); } catch { } }
+            finally
+            {
+                Kaleidoscope.Security.LicenseGate.StateIniPathOverride = oldIni;
+                Kaleidoscope.Security.LicenseGate.RegRootOverride = oldReg;
+                Environment.SetEnvironmentVariable("KX_DEV_LICENSE", oldDev);
+                try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(tmpReg, false); }
+                catch { }
+            }
+
+            // ── 旧授权 API 反向锁（HJVision MD5/RunHash 口径已彻底删除，防兼容分支复活） ──
+            var oldMethods = typeof(Services.SoftwareActivation)
+                .GetMethods(BindingFlags.Public | BindingFlags.Static);
+            foreach (string gone in new[]
+            {
+                "Encrypt", "VerifyActivationCode", "ComputeStatus", "FindSlot",
+                "EnsureIniTemplateTo", "ReadRunHashFrom", "ReadRunHash", "WriteValueTo",
+                "WriteRunHash2", "DeviceCode", "DeviceIdCode", "StatusText"
+            })
+            {
+                string name = gone;
+                Check("旧API已删:" + name,
+                    !oldMethods.Any(m => m.Name == name));
+            }
+            Check("旧嵌套类型已删",
+                typeof(Services.SoftwareActivation).GetNestedType("ActivationKind",
+                    BindingFlags.Public | BindingFlags.NonPublic) == null
+                && typeof(Services.SoftwareActivation).GetNestedType("ActivationStatus",
+                    BindingFlags.Public | BindingFlags.NonPublic) == null);
         }
 
         /// <summary>轮询等待（MesTests 用：后台线程投递需等待；超时返回 false）</summary>

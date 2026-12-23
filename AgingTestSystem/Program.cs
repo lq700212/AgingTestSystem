@@ -47,8 +47,8 @@ namespace AgingTestSystem
             // 若将来要临时关闭，注释掉下面一行即可，不影响其余 DPI 适配。
             Sunny.UI.UIStyles.DPIScale = true;
 
-            // 授权与 HJVision 同源：无启动闸（HJVision 亦无）。
-            // 新设备/过期由主窗 HashTimer 每小时提醒一次，不阻断启动与生产。
+            // 授权（Kaleidoscope 授权核 / KxSecurityNative.dll）：无启动闸。
+            // 新设备/过期由主窗 licenseTimer 每小时提醒一次，不阻断启动与生产。
 
             // 运行主窗体
             Application.Run(new Views.MainForm());

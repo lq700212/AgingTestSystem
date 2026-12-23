@@ -3,6 +3,80 @@
 > 精简版改动历史（最新在前）。只保留有维护价值的功能/修复要点；细微 UI 调整不重复记录。
 > 详细上下文可查 git 历史。协议/寄存器类改动同时已同步到 [`docs/通讯接入.md`](docs/通讯接入.md).
 
+## 2.2.0 — 软件授权切换 Kaleidoscope 授权核（KxSecurityNative.dll，2026-12-23）
+
+> 本轮起因：公司统一授权体系已升级到 Kaleidoscope（V2.10.10，验签/指纹/挑战/防回拨全部下沉
+> x64 原生库 `KxSecurityNative.dll`），旧 HJVision 同源 MD5+RunHash 方案已停用。按"一次改成最终形态"
+> 原则整轮替换，不保留新旧兼容分支；优化点是校验逻辑不再暴露在托管代码里、跨产品激活码会被拒并
+> 提示所属产品、激活窗错误原因直接可见。
+
+### 一、接入子模块与原生授权核
+
+- **git submodule `ThirdParty/kaleidoscope`**（`3484e6b` 基线 + 库内产品表登记 `AgingTestSystem`，见下五）：
+  csproj 以 ProjectReference 引用 `Kaleidoscope.Core` / `Kaleidoscope.Security`；库内除产品表外保持上游原样。
+- **原生库 `KxSecurityNative.dll`（x64）**：源码副本放本仓库 `native/KxSecurityNative/`，
+  在 `kx_security.cpp` 产品表登记本产品（产品 ID `0x4154` = ASCII `'A''T'`、设备码前缀 `AGING`、
+  展示名 `AgingTestSystem`）；新增 `scripts/build-native.ps1`（UTF-8 BOM），csproj 增加
+  `BuildNativeSecurity` 目标在构建前自动编译，Content 把 DLL 拷到输出目录。
+- **`Prefer32Bit=false`**：原生库是 x64，主程序必须按 64 位进程运行才加载得了（AnyCPU 在 64 位
+  Windows 下跑 64 位进程）。
+
+### 二、授权接线层与激活窗
+
+- **`Services/SoftwareActivation.cs` 重写为唯一接线层**：`Setup()` 幂等注入产品 ID 与注册表根
+  `Software\AgingTestSystem\License`；状态文件沿用缺省 `exe\MainSetting\LicenseState.ini`
+  （激活记录 + 防回拨水位）；判定全走 `LicenseGate`（Refresh/IsProductionAllowed/TryActivate/
+  NewChallenge/TryGetFingerprint/ClearActivation），宿主只做文案与边沿事件，不复制校验逻辑。
+- **设备码/激活码新口径**：设备码 `AGING-<指纹8hex>-<挑战8hex>-<校验4hex>`（28 字符）；
+  激活码 Base32Crockford(payload 16B + ECDSA P-256 签名 64B) 128 字符、5 字符 `-` 分组，
+  粘贴自动忽略分隔符/空白/大小写；payload 带产品 ID（跨产品码提示所属产品并拒绝）、
+  永久（`0x50`）/试用（`0x54`，带天数）类型。设备码经 `TryBuildDeviceCode` 统一 try/catch 转中文错误。
+- **`Dialogs/SoftActivation.cs`**：状态行显示激活状态/剩余天数/到期日/中文原因；错码不再静默，
+  直接显示厂商中文原因（格式不对/产品不符/已失效/存储异常）；空码提示"请先粘贴激活码"；
+  长文案自动换行（`MaximumSize` 限宽），不压下方组框；激活成功置 `ActivatedSuccessfully`，
+  主窗关窗后重查即时解灰。设备ID 显示仍走 `GetCpuSerialNumber`。
+- **主窗**：`hashTimer` 改名 `licenseTimer`（Designer/resx 同步），启动调 `Setup()`+`Refresh()`，
+  每小时巡检只置灰"用户权限"入口并提示，不阻断启动与生产；付费即恢复纯函数
+  `ShouldRestoreUserPermission`（仅永久/试用中为真）。
+
+### 三、旧授权体系连根清理（不保留兼容分支）
+
+- 删除 `tools/auto_activate.bat/.ps1/.py`（旧 HJVision 一键激活脚本，MD5 公开可自算已不符合新体系）；
+- `SoftwareActivation` 删除全部旧 API（`Encrypt`/`VerifyActivationCode`/`FindSlot`/`ComputeStatus`/
+  `EnsureIniTemplate`/`ReadRunHash*`/`Write*`/`DeviceCode`/`DeviceIdCode`/`StatusText` 与嵌套类型
+  `ActivationKind`/`ActivationStatus`），回归加"旧API已删"反向锁防复活；
+- `.gitignore` 的 `MainSetting.ini` 改为 `MainSetting/`（新状态文件在目录内）；`Program.cs` 注释同步。
+
+### 四、回归与发布脚本同步
+
+- `TestRunner.cs` 的 `SoftActivation` 模块按新口径整段重写（产品身份常量、Setup 幂等、付费即恢复、
+  设备码三段/同档恒定/与 `BuildDeviceCode` 关系式、未激活文案、错码/空码/伪造 128 位码拒绝、
+  脏 ini 不放行、ClearActivation 回未激活、状态边沿事件防重入、激活窗构造与限宽换行、旧 API 反向锁）；
+  隔离用 `LicenseGate.StateIniPathOverride`/`RegRootOverride` 临时路径 + `KX_DEV_LICENSE=0`
+  关 Debug 90 天兜底，finally 还原，不碰真实状态文件与 HKCU。
+- `ObfuscationAcceptance.cs` A10 改验"设备码可生成（AGING- 前缀）+ 错码被拒"；`run_unit_tests.ps1`
+  的 csc 补引用 `Kaleidoscope.Security.dll`/`Kaleidoscope.Core.dll`；`obfuscated_release.ps1` 打包
+  排除 `MainSetting` 目录并更新部署说明；`get_affected_modules.ps1` 登记 `native/`/`scripts/build-native.ps1`。
+- 文档同步：`AGENTS.md` 软件授权铁律整节重写，`README.md`、三份培训文档、二次开发手册、SKILL 覆盖表同步。
+
+### 五、签发端支持（子模块产品表登记 AgingTestSystem）
+
+- 子模块 `Kaleidoscope/Security/LicenseCodec.Full.cs` 补产品身份 `ProductAgingTestSystem = 0x4154`
+  （ASCII `'A''T'`）、设备码前缀 `AGING-`、展示名 `AgingTestSystem`，`GetDeviceCodePrefix`/
+  `GetProductName`/`TryParseDeviceCode` 三处同步；`LicenseCodec.cs`（主库薄封装）补同名常量；
+  `LicenseIssuerCore` 设备码格式错误提示补 `RFID-`/`AGING-`，`IssuerForm` 解析失败示例改通用写法；
+  子模块 `README.md` 产品登记表与 `CHANGELOG.md`（V2.10.11）同步。
+- 宿主 `SoftwareActivation.ProductId`/`DeviceCodePrefix` 改为直接引用库常量（单一事实源，不再手写数字/前缀）。
+- 签发工具 `Tools/LicenseIssuer` 构建通过；临时密钥对端到端验证通过：`AGING-` 设备码解析 →
+  payload 产品 ID `0x4154` → 永久/试用签发出码（临时公钥验签通过、真实公钥拒绝临时密钥码）。
+  签发私钥 `LicenseSignKey.dat` 绝不入库。
+
+### 六、验证
+
+- `build_and_test.ps1` 全量全绿：构建成功 + 真机冒烟 + 48 模块 2692 断言 PASS；
+- 子模块 `Kaleidoscope.Security` / `LicenseIssuer` 工程构建通过；
+- 激活窗真窗 harness 验证：几何无重叠/无溢出，状态行两行高 32px 不压组框，错码/空码中文提示正常。
+
 ## 2.1.3 — IO 写失败契约整改（"假完成"安全事故）＋ 工位设置落盘/回灌
 
 > 本轮起因：一次"按客户 Excel 逐条核对需求"的自查。需求本身都已实现，

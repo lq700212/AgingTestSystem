@@ -1504,11 +1504,12 @@ namespace AgingTestSystem.Views
             // 启动定时器更新状态栏时间显示
             timerTime.Start();
 
-            // 授权计时器（与 HJVision 的 HashTimer 一致：1 小时一格，
-            // 新设备/过期弹框 + 置灰用户权限入口，不阻断启动与生产）。
-            // 先补空模板（缺文件才建，已有激活绝不覆盖）：厂商只填值，不用记文件名。
-            Services.SoftwareActivation.EnsureIniTemplate();
-            hashTimer.Start();
+            // 授权巡检（Kaleidoscope 授权核）：启动先注入覆盖点并算一次状态
+            //（不阻断启动、不拦生产）；之后每小时巡检一次，失效只置灰用户权限
+            // 入口并提示（激活成功由激活窗关闭后的重查即时解灰）。
+            Services.SoftwareActivation.Setup();
+            Services.SoftwareActivation.Refresh();
+            licenseTimer.Start();
 
             // 顶栏状态列按内容定宽（首显即对；行高/字体此时就绪，
             // 文本变更三处各自重算，这里只管首显）。
@@ -3890,10 +3891,9 @@ namespace AgingTestSystem.Views
         }
 
         /// <summary>
-        /// 软件授权 → 弹出激活窗（与 HJVision 一致：设备ID/设备码/激活码，
-        /// 同一套《获取激活码》工具通用；激活无需权限，人人可开）。
-        /// 付费即恢复：弹窗里输对一次码关闭后，重读一次 ini，
-        /// 状态有效就把用户权限按钮解灰，不用重启（打开看看/输错不触发重查）。
+        /// 软件授权 → 弹出激活窗（所有人可看状态与设备码，粘贴厂商签发的激活码激活）。
+        /// 付费即恢复：弹窗里激活成功后关闭，重查一次授权状态，
+        /// 有效就把用户权限按钮解灰，不用重启（打开看看/失败不触发重查）。
         /// </summary>
         private void MenuHelpLicense_Click(object sender, EventArgs e)
         {
@@ -3910,10 +3910,10 @@ namespace AgingTestSystem.Views
 
         /// <summary>
         /// 激活成功后重查并解灰（付费即恢复的落点）。
-        /// <para>做什么：重读 RunHash 双键 + 重算状态，有效（永久/试用中）就解灰用户权限按钮。</para>
+        /// <para>做什么：重算授权状态，有效（永久/试用中）就解灰用户权限按钮。</para>
         /// <para>为什么这么写：计时器置灰后本轮不自动恢复，之前要重启；
-        /// 这里只认重算出的状态（不认弹窗的标记本身），新设备即使写过 RunHash2
-        /// 也依然是新设备、不会被误解灰；过期机用 30 天码回到试用中则正常解灰。</para>
+        /// 这里只认重算出的状态（不认弹窗的标记本身），新设备不会被误解灰；
+        /// 过期机换新激活码回到试用中/永久则正常解灰。</para>
         /// <para>怎么改：恢复规则只认 <see cref="Services.SoftwareActivation.ShouldRestoreUserPermission"/>，
         /// 不要在这里另写一套状态判断；失败一律静默（不弹框，计时器下轮还会说话）。</para>
         /// </summary>
@@ -3922,15 +3922,9 @@ namespace AgingTestSystem.Views
             try
             {
                 if (IsDisposed || Disposing) return;
-                string runHash1;
-                string runHash2;
-                Services.SoftwareActivation.ReadRunHash(out runHash1, out runHash2);
-                string cpuId = Services.SoftwareActivation.GetCpuSerialNumber();
-                int slot;
-                int daysLeft;
-                Services.SoftwareActivation.ActivationStatus status =
-                    Services.SoftwareActivation.ComputeStatus(runHash1, runHash2, cpuId, out slot, out daysLeft);
-                if (!Services.SoftwareActivation.ShouldRestoreUserPermission(status)) return;
+                Services.SoftwareActivation.Refresh();
+                if (!Services.SoftwareActivation.ShouldRestoreUserPermission(
+                        Services.SoftwareActivation.CurrentState)) return;
                 try { btnUserPermission.Enabled = true; }
                 catch { }
             }
@@ -3938,47 +3932,38 @@ namespace AgingTestSystem.Views
         }
 
         /// <summary>
-        /// 授权计时器（与 HJVision 的 HashTimer_Tick 对齐：每小时推一格）。
-        /// 先对 RunHash1（设备不对=新设备），再看 RunHash2（永久跳过，否则在
-        /// 0..839 格里找当前格：找到且小于 768 就写下一格；大于等于 768 或
-        /// 找不到=过期）。新设备/过期只弹框 + 置灰用户权限入口（= HJVision 置灰
-        /// 它的口令按钮 button4），不阻断启动、不拦生产；计时器内不自动恢复
-        /// （与 HJVision 一致），付费成功由激活窗关闭后的重查即时解灰（V1.88.1）。
+        /// 授权巡检计时器（每小时一次；判定全在 Kaleidoscope 授权核内，这里只做
+        /// 刷新 + 提示 + 置灰入口）。
+        /// <para>做什么：重算授权状态；未激活/过期/指纹不符 → 置灰用户权限按钮并弹一行提示；
+        /// 可用（永久/试用中）直接返回，不打扰操作员。</para>
+        /// <para>为什么这么写：不阻断启动、不拦生产，失效只置灰用户权限入口（与历史口径一致）；
+        /// 计时器内不自动解灰，激活成功后由激活窗关闭后的重查即时解灰。</para>
+        /// <para>怎么改：防回拨水位/到期判定/设备指纹一律不要在这里重写，
+        /// 只调 <see cref="Services.SoftwareActivation.Refresh"/> 并读状态。</para>
         /// </summary>
-        private void HashTimer_Tick(object sender, EventArgs e)
+        private void LicenseTimer_Tick(object sender, EventArgs e)
         {
             try
             {
                 if (IsDisposed || Disposing) return;
-                string runHash1;
-                string runHash2;
-                Services.SoftwareActivation.ReadRunHash(out runHash1, out runHash2);
-                // CPU 序列号在整个校验过程中不会变，提到循环外只查一次 WMI
-                //（HJVision 同款优化：旧版在循环内调用导致 840 次 WMI 卡 UI）。
-                string cpuId = Services.SoftwareActivation.GetCpuSerialNumber();
-                if (!Services.SoftwareActivation.IsDeviceBound(runHash1, cpuId))
-                {
-                    try { btnUserPermission.Enabled = false; }
-                    catch { }
-                    MessageBox.Show("新设备请联系厂商激活", "软件授权",
-                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
-                if (runHash2 == Services.SoftwareActivation.PermanentMark(cpuId)) return;
-                int slot = Services.SoftwareActivation.FindSlot(runHash2, cpuId);
-                if (Services.SoftwareActivation.IsSlotValid(slot))
-                {
-                    try
-                    {
-                        Services.SoftwareActivation.WriteRunHash2(
-                            Services.SoftwareActivation.Encrypt(cpuId + (slot + 1).ToString()));
-                    }
-                    catch { }
-                    return;
-                }
+                Services.SoftwareActivation.Refresh();
+                if (Services.SoftwareActivation.IsProductionAllowed) return;
                 try { btnUserPermission.Enabled = false; }
                 catch { }
-                MessageBox.Show("软件已过期，请联系厂商", "软件授权",
+                string message;
+                switch (Services.SoftwareActivation.CurrentState)
+                {
+                    case Kaleidoscope.Security.LicenseState.Expired:
+                        message = "软件已过期，请联系厂商";
+                        break;
+                    case Kaleidoscope.Security.LicenseState.FingerprintError:
+                        message = "激活记录与本机不符，请联系厂商";
+                        break;
+                    default:
+                        message = "新设备请联系厂商激活";
+                        break;
+                }
+                MessageBox.Show(message, "软件授权",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             catch { /* 计时器永不拖垮主窗 */ }

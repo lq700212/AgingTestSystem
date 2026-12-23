@@ -1,0 +1,4 @@
+[submodule "ThirdParty/kaleidoscope"]
+	path = ThirdParty/kaleidoscope
+	url = https://github.com/lq700212/kaleidoscope.git
+	branch = main

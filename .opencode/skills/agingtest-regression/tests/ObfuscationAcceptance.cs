@@ -184,15 +184,23 @@ namespace AgingTestSystem.Tests
             catch { ruleOk = false; }
             Check("A9 规则解析行为正常", ruleOk);
 
-            // 激活比对不抛（公式区行为，错码静默是预期）。
+            // 授权核行为（Kaleidoscope native 链）：设备码可生成（AGING- 前缀）+ 错码被拒（不抛）。
+            // 同时验收发版包带齐 KxSecurityNative.dll / Kaleidoscope.*.dll（缺则设备码生成失败）。
             bool actOk = false;
             try
             {
-                var kind = SoftwareActivation.VerifyActivationCode("错码", "错码");
-                actOk = !string.IsNullOrEmpty(kind.ToString());
+                string devCode;
+                string devErr;
+                bool built = SoftwareActivation.TryBuildDeviceCode(out devCode, out devErr);
+                string wrongErr = SoftwareActivation.TryActivate("错的激活码");
+                actOk = built && !string.IsNullOrEmpty(devCode)
+                    && devCode.StartsWith("AGING-", StringComparison.Ordinal)
+                    && !string.IsNullOrEmpty(wrongErr);
+                if (!actOk)
+                    Console.WriteLine("  设备码=" + devCode + " err=" + devErr + " 错码返回=" + wrongErr);
             }
-            catch { actOk = false; }
-            Check("A10 激活比对不抛", actOk);
+            catch (Exception ex) { actOk = false; Console.WriteLine("  异常: " + ex.GetType().Name + ": " + ex.Message); }
+            Check("A10 授权核设备码/错码行为正常", actOk);
 
             // SetDarkMode 反射仍在（ThemeManager 字符串找它；public 本来就保留，这里是双保险）。
             bool darkOk = false;

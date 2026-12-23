@@ -89,7 +89,7 @@ $Map = @(
     @{ Pat = @("*BuildWatermark*", "*CrashLogWriter*"); Mods = @("DeployDiagV188_9") },
     @{ Pat = @("*ThemeManager*");                   Mods = @("ThemeManager", "UiStyleV172_1") },
     @{ Pat = @("*ControlDisposeHelper*");           Mods = @("DesignerStabilityV172_16") },
-    @{ Pat = @("*EyeIcon*", "*SoftwareActivation*", "*SoftActivation*"); Mods = @("SoftActivation") },
+    @{ Pat = @("*EyeIcon*", "*SoftwareActivation*", "*SoftActivation*", "*kx_security.cpp*", "*KxSecurityNative*", "*build-native.ps1*"); Mods = @("SoftActivation") },
     @{ Pat = @("*AtomicFile*");                    Mods = @("TestSessionStore", "RecipeStorage", "StationCache", "MesV168") },
     # --- Models ---
     @{ Pat = @("*DeviceConfig*");                   Mods = @("ModelDefaults", "SettingsValidate", "PolicyV167", "MesV168", "ProcessPolicyV170", "DeviceConfig.ParseFanIpCandidates", "DeviceManagerIntegration", "PowerReportV174") },

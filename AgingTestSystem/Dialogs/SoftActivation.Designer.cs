@@ -5,9 +5,8 @@ namespace AgingTestSystem.Dialogs
 {
     /// <summary>
     /// 软件激活窗体 — 设计器部分（静态边框进 Designer，VS 可预览编辑）。
-    /// 布局照抄 HJVision 的 SoftActivation.Designer：激活状态行 + 设备ID组 +
-    /// 设备码组 + 激活码组 + 激活按钮；坐标整体下移 35px（UIForm 自绘蓝标题），
-    /// 窗体加高 35px（V1.71 口径）。回填与激活逻辑在 SoftActivation.cs。
+    /// 激活状态行 + 设备ID组 + 设备码组 + 激活码组 + 激活按钮；坐标整体下移 35px
+    /// （UIForm 自绘蓝标题），窗体加高 35px（V1.71 口径）。回填与激活逻辑在 SoftActivation.cs。
     /// 【字体家规】Designer 不写 Font（V1.78 先例）：写死字号即与继承字号分叉。
     /// </summary>
     partial class SoftActivation
@@ -47,6 +46,7 @@ namespace AgingTestSystem.Dialogs
             this.Padding = new Padding(10, 45, 10, 10);
             this._lblStatus.AutoSize = true;
             this._lblStatus.Location = new Point(9, 69);
+            this._lblStatus.MaximumSize = new Size(374, 0);
             this._lblStatus.Name = "_lblStatus";
             this._lblStatus.Size = new Size(137, 25);
             this._lblStatus.Text = "激活状态：";
@@ -62,7 +62,7 @@ namespace AgingTestSystem.Dialogs
             this._grpDeviceCode.Name = "_grpDeviceCode";
             this._grpDeviceCode.Size = new Size(374, 83);
             this._grpDeviceCode.Text = "设备码";
-            this._txtDeviceCode.Location = new Point(6, 36);
+            this._txtDeviceCode.Location = new Point(10, 27);
             this._txtDeviceCode.Name = "_txtDeviceCode";
             this._txtDeviceCode.Size = new Size(358, 25);
             this._txtDeviceCode.ReadOnly = true;
@@ -70,7 +70,7 @@ namespace AgingTestSystem.Dialogs
             this._grpActivation.Name = "_grpActivation";
             this._grpActivation.Size = new Size(374, 83);
             this._grpActivation.Text = "激活码";
-            this._txtActivationCode.Location = new Point(6, 36);
+            this._txtActivationCode.Location = new Point(10, 27);
             this._txtActivationCode.Name = "_txtActivationCode";
             this._txtActivationCode.Size = new Size(358, 25);
             this._btnActivate.Location = new Point(143, 387);

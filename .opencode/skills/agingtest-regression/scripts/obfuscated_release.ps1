@@ -175,7 +175,7 @@ try {
     # 这里是防御性排除，万一有人在本机跑过 Release 也不会把脏数据发出去）。
     Copy-Item -Path (Join-Path $inDir "*") -Destination $pkgDir -Force -Exclude @(
         "烧屏测试控制中心.exe", "*.pdb", "*.xml",
-        "Users.json", "RememberedLogin.json", "TestSession.json", "MainSetting.ini",
+        "Users.json", "RememberedLogin.json", "TestSession.json", "MainSetting",
         "MesQueue.json", "Logs", "Projects")
     Copy-Item -LiteralPath (Join-Path $shipExeDir "烧屏测试控制中心.exe") -Destination $pkgDir -Force
     if (-not (Test-Path (Join-Path $pkgDir "烧屏测试控制中心.exe.config"))) {
@@ -191,10 +191,10 @@ try {
 老化测试系统 $ReleaseLabel（$flavorName）部署说明$flavorWarn
 ================================================
 1. 把"包"里全部文件拷到工控机同一个文件夹（不要只拷 exe，dll 和 config 都要）。
-2. 双击 烧屏测试控制中心.exe 启动。首次启动自动生成用户文件与激活模板，
+2. 双击 烧屏测试控制中心.exe 启动。首次启动自动生成用户文件，
    用默认账号登录后第一件事：改掉全部默认密码（admin/technician/operator）。
-3. 软件授权：把"设备ID＋设备码"报给我们拿激活码（与 HJVision 同一套工具）。
-   MainSetting.ini 一机一码，别拷到别的机器。
+3. 软件授权：把“设备ID＋设备码（AGING-…）”报给我们拿激活码（Kaleidoscope 授权核）。
+   授权记录存程序目录 MainSetting\LicenseState.ini（一机一码），别删别拷到别的机器。
 4. 出问题时把 Logs 文件夹整个发回（AppLog 首行即版本水印，Crash_*.log 看堆栈），
    外加故障台号与现象截图。
 5. 不要删程序目录下的任何 dll/config；升级时整包覆盖（先备份 Logs 与 Projects）。

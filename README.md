@@ -70,9 +70,11 @@ Mock 与真机一键切换，不接线也能演示全流程。
 # 1. 拉代码
 git clone https://github.com/lq700212/AgingTestSystem.git
 cd AgingTestSystem
+git submodule update --init --recursive   # 授权子模块 ThirdParty/kaleidoscope
 
 # 2. 构建（VS 自带 MSBuild；找不到先定位：
 #    Get-ChildItem 'C:\Program Files*\Microsoft Visual Studio' -Recurse -Filter MSBuild.exe | Select -First 1）
+#    构建前自动调用 scripts/build-native.ps1 编译原生授权核 KxSecurityNative.dll（x64，需 VS C++ 工具链）
 & "D:\Program Files\Microsoft Visual Studio\18\Enterprise\MSBuild\Current\Bin\MSBuild.exe" `
   AgingTestSystem/AgingTestSystem.csproj /p:Configuration=Debug /p:Platform=AnyCPU /t:Build /nologo /v:m
 
@@ -168,8 +170,9 @@ graph LR
   主窗启动首行即"版本水印"（版本/构建时间/混淆标记），远程排障先看这行定版本。
 - **一键回归**：`powershell -ExecutionPolicy Bypass -File .opencode\skills\agingtest-regression\scripts\build_and_test.ps1`
   （构建 → 真机冒烟 → 全量回归断言；新用例一律沉淀进 `tests/TestRunner.cs`）。
-- **软件激活**：与 HJVision 同源同口径（CPU 序列号 ＋ MD5 码，同一套《获取激活码》工具通用），
-  30 天/永久两档，不阻断生产；现场一键激活 `tools/auto_activate.bat`（随维护人员走，不发客户）。
+- **软件激活**：Kaleidoscope 授权核（原生 `KxSecurityNative.dll`，产品 `AgingTestSystem`），
+  设备码 `AGING-…` ＋ 厂商签发激活码（永久/试用两档），不阻断生产；授权记录存程序目录
+  `MainSetting\LicenseState.ini`（一机一码，别删别拷到别的机器）。
 - **发版**：走一键脚本 `obfuscated_release.ps1`（构建 → 混淆 → 组包 → 验收；
   产物含 mapping ＋ exe MD5 ＋ pdb ＋ 版本水印，缺一不可）。
 - **运行时文件不入库**：配方/工位设置/策略跟项目走（`Projects/<项目>/`），

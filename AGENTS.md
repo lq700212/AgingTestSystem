@@ -744,39 +744,69 @@
 | `AgingTestSystem/Services/TestSessionStore.cs` | 在测任务快照持久化（TestSession.json，断电恢复用，gitignore） |
 | `AgingTestSystem/Services/ThemeManager.cs` | 深色/浅色主题服务（V1.60；AppTheme 配置 + 双向映射表着色；新窗体打开前 ApplyTo） |
 | `AgingTestSystem/Dialogs/SettingsForm.cs` | 系统设置（配置项编辑、校验、保存） |
-| `AgingTestSystem/Services/SoftwareActivation.cs` + `Dialogs/SoftActivation.cs` | 软件授权（V1.87；与 HJVision 同源同口径，细化约定见下方"软件授权铁律"） |
+| `AgingTestSystem/Services/SoftwareActivation.cs` + `Dialogs/SoftActivation.cs` | 软件授权（2.2.0 起 Kaleidoscope 授权核接线层；细化约定见下方"软件授权铁律"） |
+| `ThirdParty/kaleidoscope/` | 授权子模块（git submodule；V2.10.11 产品表已登记 `AgingTestSystem`；`Kaleidoscope.Core` / `Kaleidoscope.Security`，库内除产品表外不改，见下方铁律） |
+| `native/KxSecurityNative/` + `scripts/build-native.ps1` | 原生授权核源码副本（x64，产品表登记 `0x4154/AGING/AgingTestSystem`）＋ 构建脚本（csproj 自动调用） |
 | `AgingTestSystem/Controls/DataGridViewNumericUpDownCell.cs` | 数字/下拉单元格控件 |
 | `.opencode/skills/agingtest-regression/` | 项目最终测试验证技能：冒烟 + 全量回归用例（tests/TestRunner.cs 为用例源码，新用例一律沉淀于此） |
 | `Docs/ui_design_mockups.html` | UI 设计稿工作台（5 套方案 × 10 页 × 11 弹窗 × 四视图，浏览器直接打开；评审用，非产品代码） |
 | `CHANGELOG.md` | 版本改动记录（最新在前，V1.xx 小节） |
 
-## 软件授权铁律（V1.87 重写：与 HJVision 同源，同一套《获取激活码》工具通用；涉及授权的改动必读）
+## 软件授权铁律（2.2.0 重写：Kaleidoscope 授权核 + 原生 KxSecurityNative.dll；涉及授权的改动必读）
 
-- **公式逐字节照抄，改一字工具就对不上**：`Encrypt` = MD5 取前 15 字节 hex（30 字符，
-  出处 HJVision `MainForm.Encrypt`）；设备ID = WMI 第一块 CPU 的 ProcessorId；
-  设备ID码 = `Encrypt(ID+"A")` / 设备码 = `Encrypt(ID+"1")` / 30天码 =
-  `Encrypt(设备码+"30")` / 永久码 = `Encrypt(设备码+"ALL")` /
-  `RunHash2` = `Encrypt(ID+i)`（i=0..839，<768 有效≈30天）/
-  永久 = `Encrypt(ID+"ALL")`。输入全是 ASCII，`Encoding.Default` 在各系统下结果一致。
-- **设备码恒 "1" 是照抄不是 bug**：HJVision 源码写 `Encrypt(ID+currentTime.Day)`，
-  但 `currentTime` 从初始提交就没赋值过（恒 0001-01-01），现场设备码恒定；
-  本项目直接写 `"1"`，行为一字不差。**不许"顺手修成当天"**——改了两边设备码分叉，
-  厂商按 HJVision 经验报的码就对不上了。
-- **无密钥、无试用、无启动闸**：新机无 ini 即"新设备"，每小时提醒一次；
-  不阻断启动、不拦生产（失败只置灰用户权限按钮 = HJVision 置灰口令按钮，
-  计时器内不自动恢复；V1.88.1 起激活成功关窗即重查解灰，不用重启）。
-  不要加试用/宽限/项目/点数/到期——加了工具发不出，
-  破坏"同一套工具"的统一。
-- **存储与 Timer**：程序目录 `MainSetting.ini [RunHash] RunHash1/RunHash2`
-  （与 HJVision 同名同结构，kernel32 INI API 读写，gitignore 绝不入库，
-  出厂厂商按设备ID手写两键）；主窗 `hashTimer` 1 小时一格（挂 components 自动释放，
-  `MainForm_Load` 启动，`HashTimer_Tick` 与 HJVision 同分支：先设备→永久跳过→
-  命中有效格写下一格→否则过期）；缺文件自动建空模板（`EnsureIniTemplate` 只建不覆盖，
-  两键留空+注释填法，空值=新设备语义）；判定逻辑只进 `SoftwareActivation` 纯函数
-  （`VerifyActivationCode`/`FindSlot`/`ComputeStatus`），Timer 与激活窗共用。
-- **回归锁**：`SoftActivation` 模块（RFC1321 标准向量 pin 算法 + 公式关系式 +
-  激活比对 + 计数格 + ini 隔离往返 + 窗构造 + V1.88.1 付费即恢复判定/成功位）；ini 测试走显式 path，不碰真实文件；
-  激活窗只构造不 Show（错码调 handler 不断言弹窗）。
+- **授权判定全部走子模块，宿主不许重写**：授权核心是 git submodule `ThirdParty/kaleidoscope`
+  （V2.10.10 起 `Kaleidoscope.Security` 为 P/Invoke 薄封装，验签/指纹/挑战/防回拨水位全在
+  x64 原生库 `KxSecurityNative.dll`）。宿主侧唯一接线层是 `Services/SoftwareActivation.cs`
+  （注入产品身份、状态/文案、边沿事件），判定一律调 `LicenseGate`（`Refresh`/`IsProductionAllowed`/
+  `TryActivate`/`NewChallenge`/`TryGetFingerprint`/`ClearActivation`）；**禁止**在宿主复制
+  Base32/ECDSA/payload 解析或自己写校验分支。
+- **子模块只改产品表登记，其它保持上游原样**：`ThirdParty/kaleidoscope` 内只允许改授权产品表
+  （`Kaleidoscope/Security/LicenseCodec.Full.cs` 的 `ProductAgingTestSystem=0x4154` / `AGING` 前缀 /
+  展示名 `AgingTestSystem` + `TryParseDeviceCode` 分支、`LicenseCodec.cs` 同名常量、签发工具文案；
+  已随子模块 V2.10.11 落盘），改后需在子模块内提交并更新主仓库 submodule 指针；其它库文件不碰。
+  native 源码在本仓库 `native/KxSecurityNative/` 维护副本（含本产品产品表登记），
+  由 `scripts/build-native.ps1` 编译（MSBuild 目标 `BuildNativeSecurity` 在 `BeforeTargets="Build"`
+  自动调用，Content 把 `native\KxSecurityNative\bin\<Configuration>\KxSecurityNative.dll`
+  拷到输出目录）。改 native 源码后无需手拷 DLL，重新构建即可。
+- **产品身份（唯一出处：库 `LicenseCodec` 产品表，宿主 `SoftwareActivation` 常量直接引用）**：
+  产品 ID `0x4154`（ASCII `'A''T'`）、设备码前缀 `AGING`、展示名 `AgingTestSystem`、注册表根
+  `Software\AgingTestSystem\License`；`SoftwareActivation.ProductId` 引用
+  `LicenseCodec.ProductAgingTestSystem`、`DeviceCodePrefix` 引用 `LicenseCodec.DeviceCodePrefixAging`；
+  与 `native/KxSecurityNative/src/kx_security.cpp` 的产品表（`kProdAging`/`kDevicePrefixAging`/
+  `ProductName`）必须一致，新增产品先登记库产品表 + native 产品表再改宿主。状态文件沿用子模块缺省路径
+  `exe\MainSetting\LicenseState.ini`（激活记录 + 防回拨水位，native 走 kernel32 INI API 读写，
+  gitignore 绝不入库）；`Setup()` 幂等注入 `LicenseGate.HostProductId`/`RegRootOverride`
+  （已设覆盖点不覆盖，测试隔离可后置覆盖）。
+- **64 位进程红线**：`KxSecurityNative.dll` 是 x64 原生库，`AgingTestSystem.csproj` 必须
+  `<Prefer32Bit>false</Prefer32Bit>`（AnyCPU 在 64 位 Windows 下跑 64 位进程才加载得了）；
+  回归 harness 用 csc 默认 AnyCPU 在 64 位进程运行，`run_unit_tests.ps1` 的 csc 必须补
+  `/r:$runDir\Kaleidoscope.Security.dll` 与 `/r:$runDir\Kaleidoscope.Core.dll`，运行目录
+  （`bin\Debug` 复制过去）必须带 `KxSecurityNative.dll`。
+- **缺 DLL 从严**：`LicenseGate` 在 native 未加载时 Release 按未激活锁定、`TryActivate` 返回
+  "授权组件不可用，请联系厂商"；Debug 构建有 90 天开发自动授权兜底（`KX_DEV_LICENSE=0` 可关，
+  回归里未激活用例必须关掉兜底，否则状态是 Trial 不是 NotActivated）。
+- **无启动闸、不拦生产**：启动 `Setup()`+`Refresh()` 只算状态，不阻断启动；每小时
+  `licenseTimer`（原名 `hashTimer`，挂 components 自动释放，`MainForm_Load` 启动）巡检一次，
+  未激活/过期/指纹不符只置灰"用户权限"入口并弹一次提示；激活成功由激活窗关闭后重查即时解灰，
+  不用重启。付费即恢复判定纯函数 `ShouldRestoreUserPermission`（仅 Permanent/Trial 为真）。
+- **激活码/设备码口径（native 决定，宿主只展示）**：设备码 `AGING-<指纹8hex>-<挑战8hex>-<校验4hex>`
+  （28 字符），由 `TryBuildDeviceCode` 调 `LicenseCodec.BuildDeviceCode(产品ID, 指纹, 挑战)` 生成；
+  激活码为 Base32Crockford(payload[16B]+ECDSA P-256 签名[64B]) 共 128 字符、按 5 字符 `-` 分组，
+  粘贴自动忽略分隔符/空白/大小写；payload 含产品 ID（跨产品码会被拒并提示所属产品）、类型
+  （`0x50` 永久 / `0x54` 试用）、试用天数等。签发端私钥 `LicenseSignKey.dat` **绝不入库**；
+  所有产品共用同一公钥 `kPubKeyB64`（在子模块内）。签发工具已支持本产品：
+  `ThirdParty/kaleidoscope/Tools/LicenseIssuer` 源码链接的 `LicenseCodec.Full.cs` 已登记
+  `ProductAgingTestSystem=0x4154` / `AGING-` 前缀 / 展示名 `AgingTestSystem`（V2.10.11），
+  可直接 `--issue AGING-... P|T [天数]` 签发（私钥 `LicenseSignKey.dat` 只在厂商侧）。
+- **不引入演示模式（Simulate）**：CureLine 的演示模式不移植。
+- **回归锁**：`SoftActivation` 模块（产品身份常量 + 库产品表登记（常量/前缀/展示名与 native 查询一致）+ Setup 注入/幂等 + 付费即恢复纯函数 +
+  设备码 `AGING-` 三段/同档恒定/与 `BuildDeviceCode` 关系式 + 未激活文案/错码空码中文原因/
+  伪造 128 位码被验签拦下 + 脏 ini 不放行 + ClearActivation 回未激活 + 边沿事件防重入 +
+  激活窗构造/限宽换行/错码不置成功位/空码提示 + 旧 API 反向锁）；隔离走
+  `LicenseGate.StateIniPathOverride`/`RegRootOverride` 临时路径 + `KX_DEV_LICENSE=0`，
+  finally 还原，不碰真实 `LicenseState.ini` 与 HKCU；激活窗只构造不 Show（错码调 handler 不断言弹窗）。
+  旧 HJVision 口径 API（`Encrypt`/`RunHash`/`EnsureIniTemplate`/`VerifyActivationCode` 等）已彻底删除，
+  回归有"旧API已删"反向锁防兼容分支复活。
 
 ## 报警提醒与联停解耦铁律（2.0.6 报警只提醒别联停；2.0.7 蜂鸣做成两个开关；2.0.9 蜂鸣器分成两路独立硬件）
 
@@ -830,7 +860,7 @@
 - **运行时 json 一律 `AtomicFile.WriteAllText`（临时文件+改名），禁止裸 `File.WriteAllText`**：
   写半截断电=下次启动 Load 吞异常回空（配方被清空/策略全回缺省按错误工艺跑）。已统一：快照/配方/
   策略/工位缓存/用户/记住密码。新增持久化类文件先想原子写。
-  （V1.87：激活 ini 走 kernel32 INI API，与 HJVision 同文件，不进 AtomicFile。）
+  （2.2.0：激活文件 `MainSetting\LicenseState.ini` 由 Kaleidoscope 原生核走 kernel32 INI API 读写，不进 AtomicFile。）
 - **运行时文件路径一律 `BaseDirectory` 绝对路径**（除非确为相对=产品 cwd 恒定）：快照/MES 缓存以前
   裸文件名跟 CWD 走，快捷方式起始位置一变写散、重启找不到=整批任务静默丢失。测试隔离走 `BaseDirOverride`
   静态测试缝（finally 复位），不要靠切 cwd 自欺。
@@ -927,10 +957,14 @@
 ```
 
 - 构建成功标准：输出 `AgingTestSystem -> ...\bin\Debug\烧屏测试控制中心.exe` 且无 error。
+- **首次克隆后先拉子模块**：`git submodule update --init --recursive`（授权库 `ThirdParty/kaleidoscope`）；
+  native 授权核 `KxSecurityNative.dll`（x64）由 csproj 的 `BuildNativeSecurity` 目标在构建前
+  自动调用 `scripts/build-native.ps1 -Configuration $(Configuration)` 编译并拷到输出目录
+  （需要 VS C++ 工具链；`bin/` 产物被 gitignore，源码在 `native/KxSecurityNative/`）。
 - **新增 .cs 文件必须手工在 csproj 登记**（老式项目无通配，漏登记报 CS0246）：
   在 `<Compile Include="...">` 段按目录加一行（纯代码窗体加 `<SubType>Form</SubType>` 即可，
   无需 Designer/resx）。V1.67 实锤：5 个新文件漏登记编译全红。
-- **最终测试验证手段（V1.58.23 起）**：一键跑 `powershell -ExecutionPolicy Bypass -File .opencode\skills\agingtest-regression\scripts\build_and_test.ps1`，  自动完成"构建 → 真机冒烟（exe 启动存活）→ 全量回归用例（2300 断言，覆盖 PasswordHasher/UserManager/配置归一化/IO 映射/配方存储/双日志器/面板布局锚定联动/工艺策略/项目档案/MES映射上报/规则表达式/工艺策略窗/编排扩展场景/软件激活等核心逻辑类）"。也可单独跑同目录 `smoke_test.ps1`（只冒烟）/ `run_unit_tests.ps1`（只回归）。退出码 0 = 全绿。
+- **最终测试验证手段（V1.58.23 起）**：一键跑 `powershell -ExecutionPolicy Bypass -File .opencode\skills\agingtest-regression\scripts\build_and_test.ps1`，  自动完成"构建 → 真机冒烟（exe 启动存活）→ 全量回归用例（2692 断言，48 模块，覆盖 PasswordHasher/UserManager/配置归一化/IO 映射/配方存储/双日志器/面板布局锚定联动/工艺策略/项目档案/MES映射上报/规则表达式/工艺策略窗/编排扩展场景/软件授权（Kaleidoscope 授权核）等核心逻辑类）"。也可单独跑同目录 `smoke_test.ps1`（只冒烟）/ `run_unit_tests.ps1`（只回归）。退出码 0 = 全绿。
 - **界面像素级 bug（竖线/横线/颜色/叠色/裁剪/滚动条）**：调用全局技能 `winforms-ui-debug`——编译独立 harness 直接 new 目标窗体（指哪打哪，绕过登录/主流程），用反射探私有字段 + PrintWindow 截图 + 像素扫描定位根因并验证修复。含可复用的 csc 编译命令、坐标映射、色值字典与踩坑清单。
 - **调试完自动沉淀技能**：每次用 `winforms-ui-debug` 排查成功（尤其是"一次性改对"的高光案例）后，**主动把可复用的新套路/新踩坑/新型探针代码回写到全局技能 `winforms-ui-debug` 的 SKILL.md**（新增/补充小节、追加踩坑条目），不用等用户提醒。价值标准：换个人靠这份 skill 能更快解决同类问题。
 - 改构建输出（csproj 路径/bin 目录/主 exe 名）时，同步改全局技能 `winforms-ui-debug` 附录 A 的 AgingTestSystem 行（防开工查表拿到旧值）。
