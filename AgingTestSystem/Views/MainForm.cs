@@ -210,10 +210,6 @@ namespace AgingTestSystem.Views
             // 去标题栏：任务栏标题带着版本号，顶栏三按钮接线
             InitWindowChrome();
 
-            // 前缀标签按实际字宽定宽（写死像素换字号就夹字；放加粗之后，粗体更宽）
-            lblProjectPrefix.Width = lblProjectPrefix.PreferredWidth;
-            lblPermissionPrefix.Width = lblPermissionPrefix.PreferredWidth;
-
             // 主题：读配置→刷主窗（含操作按钮与窗口三按钮）；大画布在 Load 里跟随，子窗打开前各刷一次
             ThemeManager.LoadFromConfig();
             ThemeManager.ApplyTo(this);
@@ -1513,6 +1509,16 @@ namespace AgingTestSystem.Views
 
             // 顶栏状态列按内容定宽（首显即对；行高/字体此时就绪，
             // 文本变更三处各自重算，这里只管首显）。
+            LayoutHeaderColumns();
+        }
+
+        /// <summary>
+        /// 显示完成后按最终字体再量一次顶栏（兜底）：Sunny UIForm 的 DPIScale 字体缩放
+        /// 若发生在 Load 之后，这里按已缩小的字体重排前缀宽与列宽（LayoutHeaderColumns 幂等，重复调用无副作用）。
+        /// </summary>
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
             LayoutHeaderColumns();
         }
 
@@ -3481,9 +3487,14 @@ namespace AgingTestSystem.Views
         /// <summary>
         /// 顶栏状态列按内容定宽（执行侧，见 ComputeHeaderColumnWidths）。
         /// 三段状态统一 Panel＋Dock 全高＋MiddleLeft，居中由 Dock 保证（禁 Padding.Top 硬垫）。
-        /// 口径走 GetPreferredSize（无句柄可跑，构造期调用安全）。调用点：Load 末尾＋
-        /// UpdateProjectDisplay / UpdatePermissionDisplay / UpdateConnectionStatus
-        /// （文本变即重算）。窗口 Resize 不用跟（行高固定由配置定，内容宽与窗宽无关）。
+        /// 口径走 GetPreferredSize（无句柄可跑，构造期调用安全）。调用点：Load 末尾＋OnShown 兜底＋
+        /// UpdateProjectDisplay / UpdatePermissionDisplay / UpdateConnectionStatus（文本变即重算）。
+        /// 窗口 Resize 不用跟（行高固定由配置定，内容宽与窗宽无关）。
+        /// 【前缀标签宽度必须在这里一起设（V2.3.0 血泪）】Sunny 的 UIStyles.DPIScale=true 会在显示阶段
+        /// 按屏幕 DPI 把控件字体缩小（顶栏 9pt→7.2pt @125%），列宽按缩小后的字体测，若前缀标签
+        /// （Dock=Left 定宽）宽度还停在构造期缩小前的 PreferredWidth，同列 Fill 的文本就只剩
+        /// 三分之一宽 → "操作员/烧屏测试"被挤成两行叠字。所以前缀宽与列宽必须同一次测量
+        /// （同一字体、同一时点）一起落，不准在构造里提前按 PreferredWidth 写死。
         /// </summary>
         private void LayoutHeaderColumns()
         {
@@ -3492,13 +3503,17 @@ namespace AgingTestSystem.Views
             if (lblPermissionPrefix == null || lblPermissionRole == null) return;
             if (lblCommStatusLabel == null || lblCommStatus == null) return;
             var zero = new Size(0, 0);
-            int[] w = ComputeHeaderColumnWidths(
-                lblProjectPrefix.GetPreferredSize(zero).Width,
-                lblProject.GetPreferredSize(zero).Width,
-                lblPermissionPrefix.GetPreferredSize(zero).Width,
-                lblPermissionRole.GetPreferredSize(zero).Width,
-                lblCommStatusLabel.GetPreferredSize(zero).Width,
-                lblCommStatus.GetPreferredSize(zero).Width);
+            int projectPrefixW = lblProjectPrefix.GetPreferredSize(zero).Width;
+            int projectW = lblProject.GetPreferredSize(zero).Width;
+            int permPrefixW = lblPermissionPrefix.GetPreferredSize(zero).Width;
+            int roleW = lblPermissionRole.GetPreferredSize(zero).Width;
+            int commLabelW = lblCommStatusLabel.GetPreferredSize(zero).Width;
+            int commValW = lblCommStatus.GetPreferredSize(zero).Width;
+            // 前缀 Dock=Left 定宽：与列宽同口径同步（字体被 DPIScale 缩小后必须跟着缩，否则值被挤换行）
+            lblProjectPrefix.Width = projectPrefixW;
+            lblPermissionPrefix.Width = permPrefixW;
+            int[] w = ComputeHeaderColumnWidths(projectPrefixW, projectW, permPrefixW, roleW,
+                commLabelW, commValW);
             var styles = tableLayoutPanelHeader.ColumnStyles;
             if (styles.Count >= 4)
             {

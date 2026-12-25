@@ -101,16 +101,23 @@
     </ProjectReference>
   </ItemGroup>
   <!-- 原生授权核 KxSecurityNative.dll（x64）：KxNative 只从进程 BaseDirectory 加载它，
-       exe 同目录必须带（缺 DLL = 授权按未激活锁定）。BeforeTargets=Build 触发
-       scripts/build-native.ps1 按 $(Configuration) 编出/校验，Content 随构建拷进输出目录。 -->
+       exe 同目录必须带（缺 DLL = 授权按未激活锁定）。
+       源码/构建脚本由 kaleidoscope 子模块统一维护（V2.11.0 起入库）：
+       ThirdParty/kaleidoscope/Tools/build-native.ps1 按 $(Configuration) 编出 plain 版到
+       ThirdParty/kaleidoscope/native/KxSecurityNative/bin/<配置>/，Content 随构建拷进输出目录。
+       发布链的 ReleaseGuard 版与签名 integrity.dat 由 obfuscated_release.ps1 调库
+       Tools/harden-release.ps1 在最终发布目录上生成，不在这里编。 -->
   <ItemGroup>
-    <Content Include="..\native\KxSecurityNative\bin\$(Configuration)\KxSecurityNative.dll">
+    <Content Include="..\ThirdParty\kaleidoscope\native\KxSecurityNative\bin\$(Configuration)\KxSecurityNative.dll">
       <Link>KxSecurityNative.dll</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
-  <Target Name="BuildNativeSecurity" BeforeTargets="Build">
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\scripts\build-native.ps1&quot; -Configuration $(Configuration)" />
+  <!-- 必须在 BeforeBuild 之前编 native：挂在 Build 上会晚于 BuildDependsOn 里的
+       CopyFilesToOutputDirectory（首次构建 native 尚未产出时 MSB3030 拷贝失败），
+       以前能用只是旧 native 目录恰好已有产物。 -->
+  <Target Name="BuildNativeSecurity" BeforeTargets="BeforeBuild">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\ThirdParty\kaleidoscope\Tools\build-native.ps1&quot; -Configuration $(Configuration)" />
   </Target>
   <ItemGroup>
     <Compile Include="Properties\AssemblyInfo.cs" />

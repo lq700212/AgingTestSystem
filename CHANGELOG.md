@@ -3,6 +3,96 @@
 > 精简版改动历史（最新在前）。只保留有维护价值的功能/修复要点；细微 UI 调整不重复记录。
 > 详细上下文可查 git 历史。协议/寄存器类改动同时已同步到 [`docs/通讯接入.md`](docs/通讯接入.md).
 
+## 2.3.0 — 发版链融合 kaleidoscope 混淆加固工具链（Obfuscar 2.2.50 + ReleaseGuard + integrity.dat，2026-12-25）
+
+> 背景：库 kaleidoscope 已升级到 V2.11.3（V2.11.0 起入库 native 源码与加固工具链、V2.10.12 起库 Release
+> 自动混淆安全层、V2.11.3 新增宿主混淆统一入口与接入文档）。宿主旧发版链（只混淆 exe、旧 Obfuscar、
+> 无完整性校验）整体替换为库统一工具链，防反编译/防篡改强度与发布包验收覆盖同步升级。
+
+### 改动范围
+
+- **子模块升级**：`ThirdParty/kaleidoscope` `7997bff`（V2.10.11）→ `4c2ee30`（V2.11.3）。
+  库侧仅修 1 处缺陷：`Tools/make-integrity.ps1` 的 `Test-Integrity` 把字符索引当字节数切片做验签
+  （清单文件名含中文 `烧屏测试控制中心.exe` 时必失败），改为 `$utf8.GetBytes($unsignedText)` 重编码后再算哈希。
+- **宿主 native 副本删除**：删除 `native/KxSecurityNative/` 与 `scripts/build-native.ps1`，改由库
+  `ThirdParty/kaleidoscope/native/KxSecurityNative/` + `Tools/build-native.ps1` 统一维护
+  （源码含固定产品表 `0x4154/AGING/AgingTestSystem`、编译期去明文常量与 `KX_RELEASE_GUARD`）；
+  `AgingTestSystem.csproj` 的 `BuildNativeSecurity` 改挂 `BeforeTargets="BeforeBuild"`（原挂 `Build`
+  会晚于 `CopyFilesToOutputDirectory`，首次构建 native 未产出即 MSB3030 拷贝失败）并调库脚本，
+  Content 指向库 native 输出。
+- **发布混淆配置**：删除 `tools/obfuscation/obfuscar.xml`，新增 `AgingTestSystem/obfuscar.xml`
+  （4 占位符 `%IN_PATH%`/`%OUT_PATH%`/`%LOG_FILE%`/`%FRAMEWORK_PATH%` 由库脚本替换）：
+  `KeepPublicApi=false` 全量改名（含 public，Unicode 混淆名）+ `HideStrings=true` 字符串加密 +
+  `SkipEnums=true` + `ReuseNames=false`；宿主 exe + `Kaleidoscope.Core.dll` + `Kaleidoscope.Security.dll`
+  3 模块同批混淆；Skip 契约：`AgingTestSystem.Models` / `Kaleidoscope.Models`（JSON 存盘 + DeviceConfig
+  全属性字符串反射）、`PolicyGraph+LayoutFile`（PolicyLayout.json）、`UserManager+RememberedLogin`、
+  `MesReporter+MesItem`（MES 离线队列）、`StationCacheEntry`（StationSettings.json）用
+  `SkipType skipFields/skipProperties=true`；`WorkstationGridView`（`SkipType`+`SkipMethod SetDarkMode`）、
+  `CommunicationTestForm`（嵌套 `CircleButton` 全名保留）保 ThemeManager 字符串反射。
+- **发版脚本**：`obfuscated_release.ps1` 重写为融合库工具链：调 `Tools/obfuscate-host.ps1`
+  （Obfuscar 2.2.50，缺工具自动下载缓存库 `Tools/obfuscar/`；字节视图断言敏感明文消失 /
+  Models 契约保留 / 无 `KX_DEV_LICENSE`；Mapping.log 进归档不进包）→ 补拷未混淆第三方依赖 →
+  调 `Tools/harden-release.ps1`（编 ReleaseGuard 版 `KxSecurityNative.dll` 覆盖 plain、native 明文扫描、
+  对包顶层全部 dll/exe 生成并签名 `integrity.dat` 再复核；`exe.config` 不进清单以便现场改连接参数）→
+  验收 → 归档。新增 `-KeyFile`（或环境变量 `KX_SIGN_KEY_FILE` / 已 gitignore 的
+  `tools\LicenseIssuer\LicenseSignKey.dat`，私钥绝不入库/进包/进归档）。
+- **验收重写**：`ObfuscationAcceptance.cs` 改为三模式：`jit`（3 模块全部方法 `PrepareMethod`，
+  锁 `BAD_METHODS=0`）、`behavior`（包纪律 + Models JSON 契约 + DeviceConfig 反射全命中 +
+  WorkstationGridView 全名/SetDarkMode + 策略导出/导入往返：按方法签名反射定位被改名类，
+  `ToPolicyDict` 27 键→`WriteExportFile` 纯字典 JSON→`ReadImportFile` 读回一致→预置 A/C 值
+  正确→脏 key 过滤→`ValidateValue` 导出值全过/非法枚举被拦，B7/B8）、`guard`（按序号调
+  native `SelfCheck`：合法 `integrity.dat`=0、篡改受保护文件 1 字节=-6、还原=0；`AGING-`
+  设备码/前缀/展示名/错码中文原因）。
+  发版脚本另加 **Mock 数据冒烟**（副本 `UseMockCommunication=true` 启动 22s 验证 Mock 设备链路无崩溃）、
+  定稿 `make-integrity -Verify` 复核与包纪律检查（无 pdb/Mapping/私钥/运行时 json）。
+- **顶栏文本错乱修复**：125% DPI 下顶栏“当前项目/当前操作权限/通讯模块状态”里“烧屏测试”“操作员”
+  被挤成两行叠字。根因：`Program.Main` 的 `Sunny.UI.UIStyles.DPIScale=true` 会在显示阶段把顶栏字体
+  9pt→7.2pt，`LayoutHeaderColumns()` 按缩小后的字体重算列宽；但 `lblProjectPrefix`/`lblPermissionPrefix`
+  的宽度仍在构造期按缩小前的 `PreferredWidth` 写死（82/113px），列内 Fill 文本只剩 48/32px
+  （需要 57/44px）→ 换行。修法：删除构造期前缀宽赋值，前缀宽与列宽在 `LayoutHeaderColumns()` 内用
+  同一次 `GetPreferredSize` 同口径一起落，并加 `OnShown` 幂等兜底重排；125% DPI 真窗 harness 量
+  Bounds（前缀 65/89、项目名区 65≥57 余 8、角色区 56≥44 余 12）＋PrintWindow 截图确认一行完整。
+- `.gitignore` 增 `tools/LicenseIssuer/LicenseSignKey.dat`、`*.plainkey` 私钥忽略；
+  文档同步 `AGENTS.md`、`README.md`、`SKILL.md`、`docs/内部培训文档.md`、`docs/二次开发指导手册.md`
+  及培训文档 PDF。
+
+### 为什么
+
+- 旧链路只混淆主 exe、库分层 dll 可读、Obfuscar 版本旧、无完整性自校验与反调试；新链路
+  全量改名 + 字符串加密 + ReleaseGuard native（反调试 + `integrity.dat` 签名自校验）+ 3 模块同批，
+  并复用库统一工具链避免每个宿主各写一套。
+
+### 验证
+
+- `build_and_test.ps1` 全量全绿：构建成功 + 真机冒烟 + 48 模块 **2692 断言 PASS**。
+- `obfuscated_release.ps1 -AllowDirty -KeyFile ...` 全流程退出码 0：3 模块混淆断言 PASS；
+  ReleaseGuard native 明文扫描 PASS；`integrity.dat` 12 个受保护文件签名+复核 PASS；
+  JIT `BAD_METHODS=0 TOTAL_METHODS=5092`；behavior 12/12（含策略导出/导入往返 B7/B8）；guard 11/11；
+  正常冒烟 22s + Mock 冒烟 22s 存活无 Crash；定稿 integrity 复核 PASS；包内无 pdb/Mapping/私钥。
+- **混淆加固包 + Mock 数据 UI 端到端实测**（`UseMockCommunication=true`，1920×1030 真机走查）：
+  启动水印"2.0.7 混淆版 64位进程"、首轮 Mock 采集在线 72/72（21ms）；
+  操作员权限点参数设置被拦（权限提示中文正常）→ 用户权限切管理员登录正常；
+  关于→设置表加载全部分类/键名/中文说明（DeviceConfig 反射正常）；公共参数窗、配方管理窗正常；
+  工艺策略窗节点/连线渲染正常，点选"上电老化"展开高级设置（完成表达式/画面维度/画面字典）并保存
+  （"已保存并即时生效"，`Projects\烧屏测试\Policy.json` + `CustomPolicy.json` 正确落盘）；
+  关于→软件授权显示设备ID与设备码 `AGING-8FB153AB-2D9A5FBA-DA1F`，错码提示"激活码格式不正确…"；
+  点选工位勾选联动开真空+上电（Mock IO 绿块+选中✓），启动确认后 16:38:46 启动 → 16:38:47 真空建立 →
+  15s 后到点自动完成（TestLog 记"完成 待判定 老化时长到·待取料"）；第二次启动 2s 后点停止
+  （TestLog 记"中止 手动停止（未到时中止，不计判定结果）"）；送风机 Mock 随老化自动定值启动/停止、
+  温度读数实时变化；全程 AppLog/TestLog 写入正常、无 `Crash_*.log`；关闭设置窗/主窗正常退出。
+- **策略导出/导入无混淆副作用实测**（混淆包程序集内反射调用）：导出文件为 27 键纯字典 JSON
+  （无类型名/无原名痕迹），`ReadImportFile` 读回逐项一致；带脏 key 文件过滤后合法项保留；
+  `ValidateValue` 对导出全量值全过、非法枚举值被拦；预置 A（压力报警=false/超时=0）与
+  C（压力报警=true）值正确；`SaveCustom`/`LoadCustom` 槽往返正常。
+- 顶栏修复验证：`build_and_test.ps1` 全量全绿（2692 断言 PASS，含真机冒烟）；修复后重新发混淆加固包
+  （`obfuscated_release.ps1 -KeyFile ...`：JIT `BAD_METHODS=0 TOTAL_METHODS=5092`、behavior 12/12、
+  guard 11/11、正常/Mock 冒烟通过）与调试包（`-DebugPackage`）；125% DPI 真机启动新混淆包实测
+  顶栏三段一行完整（`当前项目：烧屏测试` / `当前操作权限: 操作员` / `通讯模块状态: 已连接`，
+  控件宽 52/45/42 逻辑像素均 ≥ 文本所需，无换行）、无 Crash。
+- 发版链踩坑修复：库 `Tools/make-integrity.ps1` 中文文件名验签切片 bug（见上）；宿主 csproj
+  `BuildNativeSecurity` 目标从 `BeforeTargets="Build"` 改挂 `BeforeTargets="BeforeBuild"`（首次构建
+  native 未产出时 CopyFilesToOutputDirectory 报 MSB3030 的隐患）。
+
 ## 2.2.0 — 软件授权切换 Kaleidoscope 授权核（KxSecurityNative.dll，2026-12-23）
 
 > 本轮起因：公司统一授权体系已升级到 Kaleidoscope（V2.10.10，验签/指纹/挑战/防回拨全部下沉

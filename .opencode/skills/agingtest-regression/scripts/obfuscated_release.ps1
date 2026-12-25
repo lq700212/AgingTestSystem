@@ -1,43 +1,60 @@
 ﻿# ============================================================================
-#  obfuscated_release.ps1 - One-click 发版流水线（V1.88.10 起，V1.88.11 加调试包）:
-#      前置检查 -> Release 构建 -> [混淆] -> 组包 -> 验收(行为+对账+冒烟)
-#      缺省打混淆包；加 -DebugPackage 打调试包（不翻标记、不混淆，其余一样）。
+#  obfuscated_release.ps1 - 一键发版流水线（融合 kaleidoscope V2.11.x 宿主混淆加固链）
 #
-#  Usage (from anywhere):
-#    powershell -ExecutionPolicy Bypass -File <skill>\scripts\obfuscated_release.ps1
-#      [ -ReleaseLabel "V1.88.9" ]   缺省自动从 Services/BuildWatermark.cs 读 ReleaseLabel
-#      [ -AllowDirty ]               工作区有未提交改动时仍继续（默认直接拒绝，
-#                                    防"发的包和入库的代码对不上"，强烈不建议加）
-#      [ -DebugPackage ]             打调试包（调试期发工控机联调：水印标"调试版"，
-#                                    堆栈可读不用反解；保护靠激活绑机器＋不发 pdb）
+#  前置：AgingTestSystem 引用 kaleidoscope 子模块 V2.11.3+（Tools\obfuscate-host.ps1 /
+#        harden-release.ps1 / make-integrity.ps1 / build-native.ps1 均已入库）。
 #
-#  Outputs (all under <repo>\release\<Label>-obf|dbg\, gitignored, never committed):
-#      包\        发给客户的全部文件（exe + 依赖 dll + exe.config + 部署说明.txt；
-#                 无 pdb/源码/旧数据，拷到工控机即用；-dbg 包的 exe 未混淆）
-#      归档\      内部留底（混淆包才有 Mapping.txt；全包 MD5 + pdb + 本次配置 + git 版本；
-#                 客户发回堆栈靠"水印版本→这套归档"反解，调试版堆栈直接可读）
+#  流程（缺省 = 混淆加固包；-DebugPackage = 调试包，不混淆不加固）：
+#    [0] 前置检查（git 脏检查 / 库工具 / 签发私钥 / 工具定位）
+#    [1] Release 构建（混淆包临时翻 BuildWatermark.IsObfuscatedBuild=true，finally 必还原）
+#    [2] 调库统一混淆入口 Tools\obfuscate-host.ps1（Obfuscar 2.2.50，按 AgingTestSystem\obfuscar.xml
+#        同批混淆 3 个模块：烧屏测试控制中心.exe + Kaleidoscope.Core.dll + Kaleidoscope.Security.dll；
+#        全量改名 + HideStrings 字符串加密 + JSON/反射契约保留；脚本内断言敏感明文消失/契约名保留）
+#    [3] 组包：先拷混淆产物，再补拷未混淆运行依赖（第三方 dll / config）→
+#        调库加固入口 Tools\harden-release.ps1（ReleaseGuard 版 KxSecurityNative.dll 反调试 +
+#        integrity.dat 自校验，native 明文扫描，签名生成 integrity.dat + 复核）
+#    [4] 验收A：发布包副本上编译 ObfuscationAcceptance 并跑
+#        - JIT 全量探针（所有混淆模块所有方法 PrepareMethod，BAD_METHODS=0，抓 HideStrings 坏 IL）
+#        - 行为验收（Models/JSON/字符串反射契约/WorkstationGridView 全名+SetDarkMode/包纪律）
+#        - guard 正负向（合法 integrity.dat 自校验=0；篡改 1 字节=-6；还原=0；AGING 设备码/错码）
+#    [5] 验收B：真机冒烟（正常包 22s 存活 + AppLog 水印 + 无 Crash）+ Mock 数据冒烟
+#        （UseMockCommunication=true 启动，验证 Mock 设备初始化链路无崩溃）+ 定稿后 integrity 复核
+#    [6] 归档（Mapping.log / obfuscar.xml / pdb / MD5.txt / 版本.txt；Mapping 绝不进包）
 #
-#  Acceptance (any failure aborts with non-zero, package kept for inspection):
-#      A. behavior: 公开 API 行为 12 项（水印版本+版本标记/日志落盘/反射点/JSON/规则/激活）
-#      B. dump+diff: Models 元数据 1:1 对账（未混淆 Release 是标准答案；调试包恒过）
-#      C. smoke: exe 真启动 22s 存活 + AppLog 首行水印含版本与版本标记 + 无 Crash 文件
+#  Usage：
+#    powershell -ExecutionPolicy Bypass -File <skill>\scripts\obfuscated_release.ps1 `
+#        [-ReleaseLabel "2.0.7"] [-KeyFile <LicenseSignKey.dat 路径>] [-AllowDirty] [-DebugPackage]
+#    -KeyFile 缺省取环境变量 KX_SIGN_KEY_FILE，其次 tools\LicenseIssuer\LicenseSignKey.dat
+#    （仓库内该路径已 gitignore；私钥只在厂商电脑，绝不入库/进包）。
 #
-#  Exit codes: 0 = released+accepted; 1 = build/obfuscate fail;
-#              2 = acceptance fail; 3 = setup fail; 4 = dirty worktree.
+#  Outputs（都在 release\<Label>-obf|dbg\，gitignore，绝不入库）：
+#    包\     发给现场：混淆后的 exe + Kaleidoscope 分层 dll + 未混淆第三方 dll +
+#            ReleaseGuard 版 KxSecurityNative.dll + 签名 integrity.dat + 部署说明.txt
+#    归档\   内部留底：Mapping.log（原名↔混淆名）、obfuscar.xml、pdb、MD5.txt、版本.txt
+#
+#  退出码：0 = released+accepted；1 = build/obfuscate fail；2 = acceptance fail；
+#          3 = setup fail；4 = dirty worktree。
 # ============================================================================
 
 param(
     [string]$ReleaseLabel = "",
     [switch]$AllowDirty,
-    [switch]$DebugPackage
+    [switch]$DebugPackage,
+    [string]$KeyFile = "",
+    [string]$ObfuscarExe = ""
 )
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..\..\")).Path
+$SkillDir = $PSScriptRoot
 
 function Fail([string]$msg, [int]$code) {
     Write-Host $msg -ForegroundColor Red
     exit $code
+}
+
+function Get-Sha256Hex([string]$Path) {
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
 }
 
 # ---------- 0. 前置检查 ----------
@@ -60,13 +77,36 @@ if ($ReleaseLabel -eq "") {
 }
 Write-Host "发版版本: $ReleaseLabel"
 
-$obfCmd = Get-Command "obfuscar.console" -ErrorAction SilentlyContinue
-if (-not $obfCmd) {
-    Write-Host "混淆器未安装，正在安装 Obfuscar.GlobalTool ..."
-    & dotnet tool install -g Obfuscar.GlobalTool
-    if ($LASTEXITCODE -ne 0) { Fail "[SETUP-FAIL] 混淆器安装失败" 3 }
-    $obfCmd = Get-Command "obfuscar.console" -ErrorAction SilentlyContinue
-    if (-not $obfCmd) { Fail "[SETUP-FAIL] 混淆器仍不可用（装完请重开终端再跑）" 3 }
+# 库工具（kaleidoscope V2.11.0+ 入库；分层引用宿主必须走 obfuscate-host.ps1）
+$libTools      = Join-Path $RepoRoot "ThirdParty\kaleidoscope\Tools"
+$ObfuscateHost = Join-Path $libTools "obfuscate-host.ps1"
+$HardenScript  = Join-Path $libTools "harden-release.ps1"
+$MakeIntegrity = Join-Path $libTools "make-integrity.ps1"
+$ObfCfg        = Join-Path $RepoRoot "AgingTestSystem\obfuscar.xml"
+foreach ($p in @($ObfuscateHost, $HardenScript, $MakeIntegrity, $ObfCfg)) {
+    if (-not (Test-Path -LiteralPath $p)) {
+        Fail ("[SETUP-FAIL] 找不到所需文件：" + $p + "（先执行 git submodule update --init --recursive 并确认子模块在 V2.11.3+）") 3
+    }
+}
+
+# 签发私钥（integrity.dat 签名根）：只在厂商电脑，绝不入库、绝不进发布包
+$keyFull = ""
+if (-not $DebugPackage) {
+    if (-not $KeyFile) {
+        $envKey = $env:KX_SIGN_KEY_FILE
+        if ($envKey) { $KeyFile = $envKey }
+    }
+    if (-not $KeyFile) {
+        $defaultKey = Join-Path $RepoRoot "tools\LicenseIssuer\LicenseSignKey.dat"
+        if (Test-Path -LiteralPath $defaultKey -PathType Leaf) { $KeyFile = $defaultKey }
+    }
+    if (-not $KeyFile -or -not (Test-Path -LiteralPath $KeyFile -PathType Leaf)) {
+        Fail ("[SETUP-FAIL] 找不到签发私钥 LicenseSignKey.dat（integrity.dat 签名必需）。" +
+              "请用 -KeyFile <私钥路径> 指定，或设置环境变量 KX_SIGN_KEY_FILE，" +
+              "或放到已 gitignore 的 tools\LicenseIssuer\LicenseSignKey.dat。") 3
+    }
+    $keyFull = (Resolve-Path -LiteralPath $KeyFile).Path
+    Write-Host "签发私钥: 已定位（路径不落日志/不进包）"
 }
 
 $msbuild = @("D:\Program Files\Microsoft Visual Studio\18\Enterprise\MSBuild\Current\Bin\MSBuild.exe") `
@@ -82,8 +122,7 @@ if (-not $csc) { Fail "[SETUP-FAIL] csc.exe not found" 3 }
 
 $workDir = Join-Path $env:TEMP "opencode\obf-release"
 $inDir   = Join-Path $workDir "in"
-$outDir  = Join-Path $workDir "out"
-# 调试包与混淆包只有三处不同：目录后缀 / 水印标记期望 / 要不要跑 Obfuscar，其余组包验收全同路。
+$obfDir  = Join-Path $workDir "obf"
 $flavorSuffix = "obf"
 $expectObfFlag = "1"
 $watermarkWord = "混淆版"
@@ -98,17 +137,16 @@ $arcDir  = Join-Path $relRoot "归档"
 $wmFile  = Join-Path $RepoRoot "AgingTestSystem\Services\BuildWatermark.cs"
 $wmBackup = Join-Path $workDir "BuildWatermark.cs.bak"
 $flipped = $false
-Write-Host ("发版口味: " + $(if ($DebugPackage) { "调试包（不混淆，水印标调试版）" } else { "混淆包" }))
+Write-Host ("发版口味: " + $(if ($DebugPackage) { "调试包（不混淆、不加固）" } else { "混淆加固包（Obfuscar 2.2.50 + ReleaseGuard + integrity.dat）" }))
 
-# ---------- 1. 临时翻混淆标记（混淆包才翻；finally 必还原） ----------
+# ---------- 1. Release 构建 ----------
 Write-Host ""
 Write-Host "========== [1/6] Release 构建 =========="
 if (Test-Path $workDir) { Remove-Item -LiteralPath $workDir -Recurse -Force }
 New-Item -ItemType Directory -Path $inDir -Force | Out-Null
-New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+New-Item -ItemType Directory -Path $workDir -Force | Out-Null
 Copy-Item -LiteralPath $wmFile -Destination $wmBackup -Force
 if (-not $DebugPackage) {
-    # 只翻 IsObfuscatedBuild 那一行（ReleaseLabel 不动：产品版本不变，只是换了个"口味"）。
     $wmText = [IO.File]::ReadAllText($wmFile, [Text.Encoding]::UTF8)
     $nFlip = ([regex]::Matches($wmText, "public const bool IsObfuscatedBuild = false")).Count
     if ($nFlip -ne 1) { Fail "[SETUP-FAIL] IsObfuscatedBuild 行定位失败（期望1处，实际$nFlip），不敢动" 3 }
@@ -118,95 +156,145 @@ if (-not $DebugPackage) {
     Write-Host "已临时翻 IsObfuscatedBuild=false->true（发完即还原）"
 }
 
-$buildOk = $false
 try {
-    # 注意用 Rebuild 不用 Build：发版必须是"当前源码→产物"的确定性链路。
-    # 增量 Build 碰上"改完又改回"（如混淆标记 true→false 还原后内容与上次一致）会跳过编译，
-    # 产物里残留上一次的标记（V1.88.11 实测：调试包里跑出混淆版水印，验收 A3 抓到）。
+    # Rebuild 保证"当前源码→产物"确定性链路（防增量构建残留旧标记）
     & $msbuild (Join-Path $RepoRoot "AgingTestSystem\AgingTestSystem.csproj") `
         /p:Configuration=Release /p:Platform=AnyCPU /t:Rebuild /nologo /v:m
     if ($LASTEXITCODE -ne 0) { Fail "[BUILD FAIL] MSBuild exit=$LASTEXITCODE" 1 }
+    $releaseBin = Join-Path $RepoRoot "AgingTestSystem\bin\Release"
+    foreach ($need in @("烧屏测试控制中心.exe", "Kaleidoscope.Core.dll", "Kaleidoscope.Security.dll", "KxSecurityNative.dll")) {
+        if (-not (Test-Path -LiteralPath (Join-Path $releaseBin $need))) {
+            Fail ("[BUILD FAIL] Release 产物缺失：" + $need) 1
+        }
+    }
     Write-Host "[BUILD PASS]" -ForegroundColor Green
-    $buildOk = $true
 
-    # ---------- 2. 混淆（调试包跳过：inDir 即发版源） ----------
+    # 拷贝未混淆 Release 输出作为混淆输入
+    Copy-Item -Path (Join-Path $releaseBin "*") -Destination $inDir -Force
+
+    # ---------- 2. 混淆（库统一入口） ----------
     Write-Host ""
-    $shipExeDir = $outDir
-    $mapping = $null
+    $shipExeDir = $inDir
     if ($DebugPackage) {
         Write-Host "========== [2/6] 混淆（调试包跳过） =========="
-        Copy-Item -Path (Join-Path $RepoRoot "AgingTestSystem\bin\Release\*") -Destination $inDir -Force
-        $shipExeDir = $inDir
         Write-Host "[OBFUSCATE SKIP] 调试包不混淆" -ForegroundColor Green
     }
     else {
-    Write-Host "========== [2/6] 混淆 =========="
-    Copy-Item -Path (Join-Path $RepoRoot "AgingTestSystem\bin\Release\*") -Destination $inDir -Force
-    [xml]$cfg = Get-Content -LiteralPath (Join-Path $RepoRoot "tools\obfuscation\obfuscar.xml") -Encoding UTF8
-    # 生成绝对路径版配置（Obfuscar v3 起只认绝对路径；模板里是相对占位，手动跑时自己改）。
-    # 注意：这里故意用 SelectSingleNode + SetAttribute 写属性，不用 $_.value = ... 的
-    # PowerShell XML 适配器写法——后者在 powershell -File 跑本脚本时抛 XmlNodeSetShouldBeAString，
-    # 交互式里却正常（原因未明，显式 DOM 最稳）。
-    $nodeIn = $cfg.SelectSingleNode("/Obfuscator/Var[@name='InPath']")
-    $nodeOut = $cfg.SelectSingleNode("/Obfuscator/Var[@name='OutPath']")
-    if (-not $nodeIn -or -not $nodeOut) { Fail "[SETUP-FAIL] 模板缺 InPath/OutPath 节点" 3 }
-    $nodeIn.SetAttribute("value", $inDir)
-    $nodeOut.SetAttribute("value", $outDir)
-    $runCfg = Join-Path $workDir "obfuscar.run.xml"
-    $cfg.Save($runCfg)
-    & obfuscar.console $runCfg
-    if ($LASTEXITCODE -ne 0) { Fail "[OBFUSCATE FAIL] obfuscar exit=$LASTEXITCODE" 1 }
-    $mapping = Join-Path $outDir "Mapping.txt"
-    if (-not (Test-Path $mapping)) {
-        $mapping = Get-ChildItem -LiteralPath $outDir -Filter "Mapping*" | Select-Object -First 1 -ExpandProperty FullName
-        if (-not $mapping) { Fail "[OBFUSCATE FAIL] 找不到 Mapping 文件" 1 }
-    }
-    Write-Host "[OBFUSCATE PASS] Mapping=$mapping" -ForegroundColor Green
+        Write-Host "========== [2/6] 混淆（库 obfuscate-host.ps1 / Obfuscar 2.2.50，3 模块同批） =========="
+        New-Item -ItemType Directory -Path $obfDir -Force | Out-Null
+        $mappingLog = Join-Path $workDir "Mapping.log"
+        # 断言名单（ASCII + UTF-16LE 双偏移扫描）：
+        #  - 敏感明文（内部类型名/关键字符串）必须消失（全量改名 + HideStrings 生效的硬证据）；
+        #  - 契约名（SkipNamespace 的 Models 命名空间）必须保留；
+        #  - 禁止分发的 KX_DEV_LICENSE 必须不存在（Release 编译已剥除 #if DEBUG）。
+        # 注意：WorkstationGridView / CommunicationTestForm / PolicyGraph / UserManager /
+        #       MesReporter / StationCacheEntry 是 Skip 保留名，不能放进消失清单。
+        $verifyPlain = @(
+            "KX_DEV_LICENSE", "KxSecurityNative.dll", "KxNative", "LicenseGate", "IsProductionAllowed",
+            "SoftwareActivation", "AgingSequencer", "DeviceManager", "RuleEngine", "RuleExpr",
+            "MainForm", "SettingsForm", "ProcessPolicyForm", "RecipeStorage", "ProjectPolicyStore",
+            "ThemeManager", "AppLogFileWriter", "CrashLogWriter", "PolicyPresets", "StationSettingsCache",
+            "LogHelper", "KxBackground", "ConfigSerializer", "DeviceDescriptorRegistry"
+        ) -join ","
+        $requireAscii = "AgingTestSystem.Models,Kaleidoscope.Models"
+        $obfArgs = @(
+            "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $ObfuscateHost,
+            "-Config", $ObfCfg, "-InPath", $inDir, "-OutPath", $obfDir,
+            "-LogFile", $mappingLog,
+            "-VerifyPlaintextGone", $verifyPlain,
+            "-RequireAscii", $requireAscii,
+            "-ForbidAscii", "KX_DEV_LICENSE"
+        )
+        if ($ObfuscarExe) { $obfArgs += @("-ObfuscarExe", $ObfuscarExe) }
+        & powershell @obfArgs
+        if ($LASTEXITCODE -ne 0) { Fail ("[OBFUSCATE FAIL] 库统一混淆入口失败（退出码 " + $LASTEXITCODE + "）") 1 }
+        foreach ($mod in @("烧屏测试控制中心.exe", "Kaleidoscope.Core.dll", "Kaleidoscope.Security.dll")) {
+            if (-not (Test-Path -LiteralPath (Join-Path $obfDir $mod))) {
+                Fail ("[OBFUSCATE FAIL] 混淆产物缺失：" + $mod) 1
+            }
+        }
+        Write-Host "[OBFUSCATE PASS]" -ForegroundColor Green
+        $shipExeDir = $obfDir
     }
 
-    # ---------- 3. 组包 ----------
+    # ---------- 3. 组包 + 加固 ----------
     Write-Host ""
-    Write-Host "========== [3/6] 组包 =========="
+    Write-Host "========== [3/6] 组包 + ReleaseGuard 加固 =========="
     if (Test-Path $relRoot) { Remove-Item -LiteralPath $relRoot -Recurse -Force }
     New-Item -ItemType Directory -Path $pkgDir -Force | Out-Null
     New-Item -ItemType Directory -Path $arcDir -Force | Out-Null
-    # 包里：发版 exe + 未混淆依赖（混淆包只混淆自己的 exe，第三方 dll 本来就不动）。
-    # 排除：旧 exe/pdb/文档 xml/运行时数据（Users/ini/Logs/Projects 正常 Release 里本就没有，
-    # 这里是防御性排除，万一有人在本机跑过 Release 也不会把脏数据发出去）。
-    Copy-Item -Path (Join-Path $inDir "*") -Destination $pkgDir -Force -Exclude @(
-        "烧屏测试控制中心.exe", "*.pdb", "*.xml",
-        "Users.json", "RememberedLogin.json", "TestSession.json", "MainSetting",
-        "MesQueue.json", "Logs", "Projects")
-    Copy-Item -LiteralPath (Join-Path $shipExeDir "烧屏测试控制中心.exe") -Destination $pkgDir -Force
-    if (-not (Test-Path (Join-Path $pkgDir "烧屏测试控制中心.exe.config"))) {
+
+    $runtimeExclude = @(
+        "*.pdb", "*.xml", "Users.json", "Recipes.json", "RememberedLogin.json", "TestSession.json",
+        "StationSettings.json", "MesQueue.json", "MainSetting", "Logs", "Projects", "integrity.dat", "Mapping.log"
+    )
+    if (-not $DebugPackage) {
+        # 1) 先拷混淆后的 3 个模块；2) 再从 Release 补拷其余未混淆依赖（第三方 dll / config），
+        #    绝不把未混淆的 exe / Kaleidoscope 分层 dll / plain native 覆盖回去。
+        Copy-Item -Path (Join-Path $obfDir "*") -Destination $pkgDir -Force
+        $overwriteExclude = @("烧屏测试控制中心.exe", "Kaleidoscope.Core.dll", "Kaleidoscope.Security.dll", "KxSecurityNative.dll") + $runtimeExclude
+        Copy-Item -Path (Join-Path $inDir "*") -Destination $pkgDir -Force -Exclude $overwriteExclude
+    }
+    else {
+        Copy-Item -Path (Join-Path $inDir "*") -Destination $pkgDir -Force -Exclude (@("烧屏测试控制中心.exe") + $runtimeExclude)
+        Copy-Item -LiteralPath (Join-Path $shipExeDir "烧屏测试控制中心.exe") -Destination $pkgDir -Force
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $pkgDir "烧屏测试控制中心.exe.config"))) {
         Fail "[PACKAGE FAIL] 缺 exe.config（App.config 没编进去，跑不起来）" 1
     }
-    $flavorName = $(if ($DebugPackage) { "调试版" } else { "混淆版" })
+
+    if (-not $DebugPackage) {
+        # 受保护清单 = 包顶层全部 dll/exe（不含 exe.config：现场会改连接参数；不含部署说明）。
+        # KxSecurityNative.dll 由 harden-release.ps1 自动补入并换成 ReleaseGuard 版。
+        $protectedFiles = @(Get-ChildItem -LiteralPath $pkgDir -File |
+            Where-Object { $_.Extension -eq ".dll" -or $_.Extension -eq ".exe" } |
+            Sort-Object Name | Select-Object -ExpandProperty Name)
+        if ($protectedFiles.Count -lt 1) { Fail "[PACKAGE FAIL] 包内没有可保护的 dll/exe" 1 }
+        Write-Host ("受保护文件（" + $protectedFiles.Count + " 个，含自动补入的 KxSecurityNative.dll）：" + ($protectedFiles -join ", "))
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $HardenScript `
+            -TargetDir $pkgDir `
+            -Files ($protectedFiles -join ",") `
+            -KeyFile $keyFull `
+            -AllowRenamedPublicApi
+        if ($LASTEXITCODE -ne 0) { Fail ("[HARDEN FAIL] 库 Release 加固入口失败（退出码 " + $LASTEXITCODE + "）") 1 }
+        if (-not (Test-Path -LiteralPath (Join-Path $pkgDir "integrity.dat"))) {
+            Fail "[HARDEN FAIL] 加固产物缺失：integrity.dat" 1
+        }
+        Write-Host "[HARDEN PASS] ReleaseGuard native + 签名 integrity.dat" -ForegroundColor Green
+    }
+
+    $flavorName = $(if ($DebugPackage) { "调试版" } else { "混淆加固版" })
     $flavorWarn = $(if ($DebugPackage) {
-        "（调试版堆栈可读，排错不用反解；保护靠激活绑机器＋不发 pdb，稳定后换混淆版）"
+        "（调试版：未混淆、无完整性清单，仅联调用；堆栈可读）"
     } else {
-        "（堆栈需用归档 Mapping 反解，见内部培训文档十二章）"
+        "（混淆加固版：全量改名+字符串加密；堆栈靠归档 Mapping.log 反解；带 integrity.dat 篡改自校验）"
     })
     $deployNote = @"
 老化测试系统 $ReleaseLabel（$flavorName）部署说明$flavorWarn
 ================================================
-1. 把"包"里全部文件拷到工控机同一个文件夹（不要只拷 exe，dll 和 config 都要）。
+1. 把"包"里全部文件拷到工控机同一个文件夹（不要只拷 exe，dll / config / integrity.dat 都要）。
 2. 双击 烧屏测试控制中心.exe 启动。首次启动自动生成用户文件，
    用默认账号登录后第一件事：改掉全部默认密码（admin/technician/operator）。
-3. 软件授权：把“设备ID＋设备码（AGING-…）”报给我们拿激活码（Kaleidoscope 授权核）。
+3. 授权相关文件（勿删勿改勿换，改了会触发完整性自校验失败 → 授权失效）：
+   - KxSecurityNative.dll（ReleaseGuard 版授权核：反调试 + 完整性自校验）
+   - integrity.dat（受保护文件哈希清单 + ECDSA 签名）
+   软件授权：把“设备ID＋设备码（AGING-…）”报给我们拿激活码（Kaleidoscope 授权核）。
    授权记录存程序目录 MainSetting\LicenseState.ini（一机一码），别删别拷到别的机器。
-4. 出问题时把 Logs 文件夹整个发回（AppLog 首行即版本水印，Crash_*.log 看堆栈），
+4. 现场可改 烧屏测试控制中心.exe.config 里的设备连接参数（该文件不在完整性清单内）。
+5. 出问题时把 Logs 文件夹整个发回（AppLog 首行即版本水印，Crash_*.log 看堆栈），
    外加故障台号与现象截图。
-5. 不要删程序目录下的任何 dll/config；升级时整包覆盖（先备份 Logs 与 Projects）。
+6. 升级时整包覆盖（先备份 Logs、Projects、MainSetting 与现场改过的 exe.config）。
 "@
-    [IO.File]::WriteAllText((Join-Path $pkgDir "部署说明.txt"), $deployNote, (New-Object Text.UTF8Encoding $false))
-    # 归档：Mapping（混淆包才有） + 全包 MD5 + pdb + 本次配置 + git 版本（客户堆栈反解全靠它）。
-    if ($mapping -and (Test-Path $mapping)) {
-        Copy-Item -LiteralPath $mapping -Destination (Join-Path $arcDir "Mapping.txt") -Force
+    [IO.File]::WriteAllText((Join-Path $pkgDir "部署说明.txt"), $deployNote, (New-Object Text.UTF8Encoding($false)))
+
+    # ---------- 归档 ----------
+    if (-not $DebugPackage) {
+        $ml = Join-Path $workDir "Mapping.log"
+        if (Test-Path -LiteralPath $ml) { Copy-Item -LiteralPath $ml -Destination (Join-Path $arcDir "Mapping.log") -Force }
     }
-    Copy-Item -LiteralPath (Join-Path $RepoRoot "tools\obfuscation\obfuscar.xml") -Destination (Join-Path $arcDir "obfuscar.xml") -Force
-    $inPdb = Join-Path $inDir "烧屏测试控制中心.pdb"
-    if (Test-Path $inPdb) { Copy-Item -LiteralPath $inPdb -Destination $arcDir -Force }
+    Copy-Item -LiteralPath $ObfCfg -Destination (Join-Path $arcDir "obfuscar.xml") -Force
+    $inPdb = Join-Path $releaseBin "烧屏测试控制中心.pdb"
+    if (Test-Path -LiteralPath $inPdb) { Copy-Item -LiteralPath $inPdb -Destination $arcDir -Force }
     Push-Location $RepoRoot
     try {
         $head = git rev-parse HEAD
@@ -219,72 +307,123 @@ try {
         $h = (Get-FileHash -LiteralPath $_.FullName -Algorithm MD5).Hash
         ("$h  " + $_.Name)
     }
-    [IO.File]::WriteAllText((Join-Path $arcDir "MD5.txt"), ($md5Lines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false))
+    [IO.File]::WriteAllText((Join-Path $arcDir "MD5.txt"), ($md5Lines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding($false)))
     [IO.File]::WriteAllText((Join-Path $arcDir "版本.txt"),
-        ("ReleaseLabel=" + $ReleaseLabel + "`r`nIsObfuscatedBuild=" + $(if ($DebugPackage) { "false（调试包）" } else { "true（混淆包）" }) + "`r`n打包时间=" `
+        ("ReleaseLabel=" + $ReleaseLabel + "`r`nIsObfuscatedBuild=" + $(if ($DebugPackage) { "false（调试包）" } else { "true（混淆加固包）" }) + "`r`nHardened=" + $(if ($DebugPackage) { "false" } else { "true（ReleaseGuard native + 签名 integrity.dat）" }) + "`r`n打包时间=" `
             + (Get-Date -Format "yyyy-MM-dd HH:mm:ss") + "`r`ngit=" + $head + "`r`n" `
             + "---- 打包时工作区（-AllowDirty 硬发时看这里，非空=包与HEAD有差） ----`r`n" `
             + (($dirty -join "`r`n") + "`r`n" + $diffStat)),
-        (New-Object Text.UTF8Encoding $false))
+        (New-Object Text.UTF8Encoding($false))
+    )
     Write-Host "[PACKAGE PASS] $pkgDir" -ForegroundColor Green
 
-    # ---------- 4/5/6. 验收（行为 + 对账 + 冒烟） ----------
+    # ---------- 4/5. 验收 ----------
     Write-Host ""
-    Write-Host "========== [4/6] 验收A：行为 =========="
+    Write-Host "========== [4/6] 验收A：产物验收（JIT 探针 / 行为 / guard 正负向） =========="
     $accDir = Join-Path $workDir "accept"
     if (Test-Path $accDir) { Remove-Item -LiteralPath $accDir -Recurse -Force }
     New-Item -ItemType Directory -Path $accDir -Force | Out-Null
     Copy-Item -Path (Join-Path $pkgDir "*") -Destination $accDir -Force -Exclude "部署说明.txt"
-    & $csc /nologo /t:exe /out:"$accDir\Accept.exe" `
-        (Join-Path $RepoRoot ".opencode\skills\agingtest-regression\tests\ObfuscationAcceptance.cs") `
-        /r:"$accDir\烧屏测试控制中心.exe" /r:"$accDir\Newtonsoft.Json.dll" /r:"$accDir\SunnyUI.dll" /codepage:65001
-    if ($LASTEXITCODE -ne 0) { Fail "[ACCEPT FAIL] 验收跑器编译不过" 2 }
+    $accCs = (Resolve-Path (Join-Path $SkillDir "..\tests\ObfuscationAcceptance.cs")).Path
+    & $csc /nologo /t:exe /out:"$accDir\ObfuscationAcceptance.exe" `
+        $accCs /r:"$accDir\烧屏测试控制中心.exe" /r:"$accDir\Newtonsoft.Json.dll" `
+        /r:"$accDir\SunnyUI.dll" /r:"$accDir\SunnyUI.Common.dll" `
+        /r:System.dll /r:System.Core.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /codepage:65001
+    if ($LASTEXITCODE -ne 0) { Fail "[ACCEPT FAIL] 验收跑器编译不过（ObfuscationAcceptance.cs）" 2 }
+
     Push-Location $accDir
-    try { & ".\Accept.exe" behavior $accDir $ReleaseLabel $expectObfFlag; $cBeh = $LASTEXITCODE }
+    try {
+        & ".\ObfuscationAcceptance.exe" jit $accDir; $cJit = $LASTEXITCODE
+        & ".\ObfuscationAcceptance.exe" behavior $accDir $ReleaseLabel $expectObfFlag; $cBeh = $LASTEXITCODE
+        if (-not $DebugPackage) {
+            & ".\ObfuscationAcceptance.exe" guard $accDir; $cGuard = $LASTEXITCODE
+        } else { $cGuard = 0 }
+    }
     finally { Pop-Location }
-    if ($cBeh -ne 0) { Fail "[ACCEPT FAIL] 行为验收未通过（见上）" 2 }
+    if ($cJit -ne 0) { Fail "[ACCEPT FAIL] 混淆产物全量 JIT 探针未通过（存在坏 IL，禁止发布）" 2 }
+    if ($cBeh -ne 0) { Fail "[ACCEPT FAIL] 混淆产物行为验收未通过" 2 }
+    if (-not $DebugPackage -and $cGuard -ne 0) { Fail "[ACCEPT FAIL] ReleaseGuard 完整性/授权核验收未通过" 2 }
     Write-Host "[ACCEPT-A PASS]" -ForegroundColor Green
 
     Write-Host ""
-    Write-Host "========== [5/6] 验收B：元数据对账 =========="
-    Push-Location $accDir
-    try { & ".\Accept.exe" dump $accDir | Out-File -LiteralPath (Join-Path $workDir "dump-obf.txt") -Encoding utf8; $cD1 = $LASTEXITCODE }
-    finally { Pop-Location }
-    Push-Location $inDir
-    try { & (Join-Path $accDir "Accept.exe") dump $inDir | Out-File -LiteralPath (Join-Path $workDir "dump-ref.txt") -Encoding utf8; $cD2 = $LASTEXITCODE }
-    finally { Pop-Location }
-    if ($cD1 -ne 0 -or $cD2 -ne 0) { Fail "[ACCEPT FAIL] 元数据 dump 失败" 2 }
-    $diff = Compare-Object (Get-Content (Join-Path $workDir "dump-obf.txt")) (Get-Content (Join-Path $workDir "dump-ref.txt"))
-    if ($diff) {
-        $diff | Select-Object -First 10 | ForEach-Object { Write-Host ("  " + $_) }
-        Fail "[ACCEPT FAIL] Models 元数据与未混淆版不一致（Skip 漏配，先修配置再发）" 2
-    }
-    Write-Host "[ACCEPT-B PASS] Models 元数据一字不差" -ForegroundColor Green
-
-    Write-Host ""
-    Write-Host "========== [6/6] 验收C：真机冒烟 =========="
+    Write-Host "========== [5/6] 验收B：真机冒烟（正常包 + Mock 数据包） =========="
+    # B1 正常包冒烟：启动 22s 存活 + AppLog 首行水印正确 + 无 Crash
     $smkDir = Join-Path $workDir "smoke"
     if (Test-Path $smkDir) { Remove-Item -LiteralPath $smkDir -Recurse -Force }
     New-Item -ItemType Directory -Path $smkDir -Force | Out-Null
     Copy-Item -Path (Join-Path $pkgDir "*") -Destination $smkDir -Force -Exclude "部署说明.txt"
-    $p = Start-Process -FilePath (Join-Path $smkDir "烧屏测试控制中心.exe") -PassThru
+    $p = Start-Process -FilePath (Join-Path $smkDir "烧屏测试控制中心.exe") -WorkingDirectory $smkDir -PassThru
     $waited = 0
     while ($waited -lt 22000 -and -not $p.HasExited) { Start-Sleep -Milliseconds 1000; $waited += 1000 }
     if ($p.HasExited) { Fail ("[ACCEPT FAIL] 发版包启动" + [int]($waited / 1000) + "s内退出，码=" + $p.ExitCode) 2 }
     try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch { }
     Start-Sleep -Milliseconds 1500
     $appLog = Get-ChildItem -LiteralPath (Join-Path $smkDir "Logs") -Filter "AppLog_*.log" -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $appLog) { Fail "[ACCEPT FAIL] 冒烟后无 AppLog（启动水印都没写，主窗体没起来）" 2 }
+    if (-not $appLog) { Fail "[ACCEPT FAIL] 正常冒烟后无 AppLog（启动水印都没写，主窗体没起来）" 2 }
     $logText = [IO.File]::ReadAllText($appLog.FullName, [Text.Encoding]::UTF8)
     if (-not ($logText.Contains("[启动]") -and $logText.Contains($ReleaseLabel) -and $logText.Contains($watermarkWord))) {
-        Fail ("[ACCEPT FAIL] AppLog 首行水印不对（缺[启动]/版本/" + $watermarkWord + "标记）") 2
+        Fail ("[ACCEPT FAIL] 正常包 AppLog 首行水印不对（缺[启动]/版本/" + $watermarkWord + "标记）") 2
     }
     $crash = Get-ChildItem -LiteralPath (Join-Path $smkDir "Logs") -Filter "Crash_*.log" -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($crash) { Fail ("[ACCEPT FAIL] 冒烟过程产生崩溃日志：" + $crash.Name) 2 }
-    Write-Host "[ACCEPT-C PASS] 存活22s + 水印正确 + 无崩溃" -ForegroundColor Green
+    if ($crash) { Fail ("[ACCEPT FAIL] 正常冒烟产生崩溃日志：" + $crash.Name) 2 }
+    Write-Host ("[SMOKE-OK] 存活" + [int]($waited / 1000) + "s + 水印正确 + 无崩溃") -ForegroundColor Green
+
+    # B2 Mock 数据冒烟：UseMockCommunication=true 启动，验证 Mock 气压表/IO/送风机/功率计初始化链路无崩溃
+    $mockDir = Join-Path $workDir "smoke-mock"
+    if (Test-Path $mockDir) { Remove-Item -LiteralPath $mockDir -Recurse -Force }
+    New-Item -ItemType Directory -Path $mockDir -Force | Out-Null
+    Copy-Item -Path (Join-Path $pkgDir "*") -Destination $mockDir -Force -Exclude "部署说明.txt"
+    $cfgPath = Join-Path $mockDir "烧屏测试控制中心.exe.config"
+    $cfgText = [IO.File]::ReadAllText($cfgPath, [Text.Encoding]::UTF8)
+    $cfgNew = $cfgText -replace '(<add key="UseMockCommunication"[^>]*value=")false(")', '${1}true${2}'
+    if ($cfgNew -notmatch 'UseMockCommunication"[^>]*value="true"') {
+        Fail "[ACCEPT FAIL] 无法把 Mock 冒烟配置的 UseMockCommunication 改为 true" 2
+    }
+    [IO.File]::WriteAllText($cfgPath, $cfgNew, (New-Object Text.UTF8Encoding($false)))
+    $pm = Start-Process -FilePath (Join-Path $mockDir "烧屏测试控制中心.exe") -WorkingDirectory $mockDir -PassThru
+    $waitedM = 0
+    while ($waitedM -lt 22000 -and -not $pm.HasExited) { Start-Sleep -Milliseconds 1000; $waitedM += 1000 }
+    if ($pm.HasExited) { Fail ("[ACCEPT FAIL] Mock 数据冒烟启动" + [int]($waitedM / 1000) + "s内退出，码=" + $pm.ExitCode) 2 }
+    try { Stop-Process -Id $pm.Id -Force -ErrorAction SilentlyContinue } catch { }
+    Start-Sleep -Milliseconds 1500
+    $mockLog = Get-ChildItem -LiteralPath (Join-Path $mockDir "Logs") -Filter "AppLog_*.log" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $mockLog) { Fail "[ACCEPT FAIL] Mock 冒烟后无 AppLog" 2 }
+    $mockLogText = [IO.File]::ReadAllText($mockLog.FullName, [Text.Encoding]::UTF8)
+    if (-not ($mockLogText.Contains("[启动]") -and $mockLogText.Contains($ReleaseLabel))) {
+        Fail "[ACCEPT FAIL] Mock 包 AppLog 水印不对" 2
+    }
+    $mockCrash = Get-ChildItem -LiteralPath (Join-Path $mockDir "Logs") -Filter "Crash_*.log" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($mockCrash) { Fail ("[ACCEPT FAIL] Mock 冒烟产生崩溃日志：" + $mockCrash.Name) 2 }
+    Write-Host ("[MOCK-SMOKE-OK] UseMockCommunication=true 存活" + [int]($waitedM / 1000) + "s + 无崩溃") -ForegroundColor Green
+
+    # B3 定稿复核：受保护文件在验收/冒烟之后一个字节都不能变（只读校验）
+    if (-not $DebugPackage) {
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $MakeIntegrity -Verify -TargetDir $pkgDir
+        if ($LASTEXITCODE -ne 0) { Fail "[ACCEPT FAIL] 定稿 integrity.dat 复核失败（受保护文件被改动）" 2 }
+    }
+    # B4 发布包纪律：不得夹带 pdb / Mapping / 私钥 / 运行时数据
+    $stray = Get-ChildItem -LiteralPath $pkgDir -Recurse -File |
+        Where-Object { $_.Extension -eq ".pdb" -or $_.Name -like "Mapping*" -or $_.Name -like "*SignKey*" -or
+                      $_.Name -in @("Users.json","Recipes.json","RememberedLogin.json","TestSession.json") }
+    if ($stray -and @($stray).Count -gt 0) {
+        Fail ("[ACCEPT FAIL] 发布包夹带禁止文件：" + ((@($stray) | ForEach-Object { $_.Name }) -join ", ")) 2
+    }
+    Write-Host "[ACCEPT-B PASS]" -ForegroundColor Green
+
+    # ---------- 6. 收尾 ----------
+    Write-Host ""
+    Write-Host "========== [6/6] 发版完成 =========="
+    Write-Host ("  包（拷工控机）: " + $pkgDir)
+    Write-Host ("  归档（内部留底）: " + $arcDir)
+    Write-Host ("  混淆模块: 烧屏测试控制中心.exe / Kaleidoscope.Core.dll / Kaleidoscope.Security.dll")
+    if (-not $DebugPackage) {
+        $nProt = @(Get-Content -LiteralPath (Join-Path $pkgDir "integrity.dat") -ErrorAction SilentlyContinue | Where-Object { $_ -match '^[0-9a-fA-F]{64}  ' }).Count
+        $guardSha = (Get-Sha256Hex (Join-Path $pkgDir "KxSecurityNative.dll")).Substring(0, 16)
+        Write-Host ("  [加固] ReleaseGuard 版 KxSecurityNative.dll（sha256=" + $guardSha + "）+ integrity.dat（受保护 " + $nProt + " 个文件，已签名并复核）")
+        Write-Host "  [红线] integrity.dat 生成后受保护文件一个字节都不能再改；现场可改 exe.config（不在清单内）"
+    }
 }
 finally {
-    # ---------- 还原混淆标记（混淆包才翻过；调试包从没动过，只校验） ----------
     if ($flipped) {
         Copy-Item -LiteralPath $wmBackup -Destination $wmFile -Force
         $after = [IO.File]::ReadAllText($wmFile, [Text.Encoding]::UTF8)
@@ -297,7 +436,5 @@ finally {
 Write-Host ""
 Write-Host "==========================================" -ForegroundColor Green
 Write-Host " 发版成功 + 验收全过" -ForegroundColor Green
-Write-Host " 包（拷工控机）: $pkgDir"
-Write-Host " 归档（内部留底）: $arcDir"
 Write-Host "==========================================" -ForegroundColor Green
 exit 0

@@ -56,5 +56,10 @@ MainSetting/
 # release/<版本>-obf/ 下"包"发客户、"归档"内部留底；二进制 + 客户现场信息，入库又大又泄密。
 release/
 
+# ===== 签发私钥（integrity.dat / 激活码共用 ECDSA P-256 信任根，绝不入库） =====
+tools/LicenseIssuer/LicenseSignKey.dat
+tools/LicenseIssuer/LicenseSignKey.dat.tmp
+*.plainkey
+
 # ===== CodeGraph 本地索引（代码图谱工具生成，跟机器/机器目录走，不入库） =====
 .codegraph/

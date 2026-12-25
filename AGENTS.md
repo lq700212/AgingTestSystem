@@ -473,6 +473,13 @@
     垂直居中一律 Panel＋Dock 全高＋MiddleLeft，禁 FlowLayoutPanel＋Padding.Top 硬垫
     （V1.88.27 血泪：硬垫用 RowStyle 高算，实际容器扣掉表头边距小 6px，多垫 2px 反偏下，
     且 Flow 子 TopLeft 与 MiddleLeft 混用；顶栏项目/权限/通讯三段同构 Panel，Bounds 中心恒等容器中心）。
+  - **Sunny DPIScale 缩放字体后，定宽前缀与列宽必须同一时点同口径（2.3.0 血泪）**：
+    `Program.Main` 的 `UIStyles.DPIScale=true` 会在显示阶段把控件字体按 DPI 缩小（顶栏 9pt→7.2pt @125%）。
+    列宽若按缩小后的 `GetPreferredSize` 重算，而构造期 `Width = PreferredWidth` 写死的旧口径没跟着改，
+    同列 Fill 的值文本会被挤换行（顶栏“操作权限”段断成两行叠字、“烧屏测试”变窄）。
+    前缀 Dock=Left 定宽标签的 `Width` 必须与列宽一起在 `LayoutHeaderColumns()` 内用同一次
+    `GetPreferredSize` 落，并在 `OnShown` 兜底再排一次（幂等）；禁止在构造期提前用 `PreferredWidth` 定宽。
+    验证 harness 必须带 `Sunny.UI.UIStyles.DPIScale = true` + PerMonitorV2 manifest，否则字体不缩、复现不出。
   - 多行块编辑必须逐行核对：Edit 工具会模糊匹配吞掉间隔行（V1.71 实锤：27 行块吞掉
     3 个 `new`，构造即 NRE）。改完 Designer 必跑"声明/实例化配对"扫描 +
     harness 构造一次（NRE 当场现形）+ 截图目检。
@@ -745,8 +752,8 @@
 | `AgingTestSystem/Services/ThemeManager.cs` | 深色/浅色主题服务（V1.60；AppTheme 配置 + 双向映射表着色；新窗体打开前 ApplyTo） |
 | `AgingTestSystem/Dialogs/SettingsForm.cs` | 系统设置（配置项编辑、校验、保存） |
 | `AgingTestSystem/Services/SoftwareActivation.cs` + `Dialogs/SoftActivation.cs` | 软件授权（2.2.0 起 Kaleidoscope 授权核接线层；细化约定见下方"软件授权铁律"） |
-| `ThirdParty/kaleidoscope/` | 授权子模块（git submodule；V2.10.11 产品表已登记 `AgingTestSystem`；`Kaleidoscope.Core` / `Kaleidoscope.Security`，库内除产品表外不改，见下方铁律） |
-| `native/KxSecurityNative/` + `scripts/build-native.ps1` | 原生授权核源码副本（x64，产品表登记 `0x4154/AGING/AgingTestSystem`）＋ 构建脚本（csproj 自动调用） |
+| `ThirdParty/kaleidoscope/` | 授权/通用库子模块（git submodule；V2.11.3：产品表已登记 `AgingTestSystem`；含 `Kaleidoscope.Core` / `Kaleidoscope.Security`、库内 native 核源码 `native/KxSecurityNative/` 与混淆加固工具链 `Tools/`；库侧改动规矩见下方铁律） |
+| `AgingTestSystem/obfuscar.xml` + `ThirdParty/kaleidoscope/Tools/` | 发布混淆配置（`%IN_PATH%` 等 4 占位符、3 模块全量改名 + Skip 规则）＋库统一工具链（`obfuscate-host.ps1` Obfuscar 2.2.50 / `harden-release.ps1` ReleaseGuard + 签名 `integrity.dat` / `make-integrity.ps1` / `build-native.ps1`；宿主不再维护 `native/` 与 `scripts/build-native.ps1`） |
 | `AgingTestSystem/Controls/DataGridViewNumericUpDownCell.cs` | 数字/下拉单元格控件 |
 | `.opencode/skills/agingtest-regression/` | 项目最终测试验证技能：冒烟 + 全量回归用例（tests/TestRunner.cs 为用例源码，新用例一律沉淀于此） |
 | `Docs/ui_design_mockups.html` | UI 设计稿工作台（5 套方案 × 10 页 × 11 弹窗 × 四视图，浏览器直接打开；评审用，非产品代码） |
@@ -755,25 +762,33 @@
 ## 软件授权铁律（2.2.0 重写：Kaleidoscope 授权核 + 原生 KxSecurityNative.dll；涉及授权的改动必读）
 
 - **授权判定全部走子模块，宿主不许重写**：授权核心是 git submodule `ThirdParty/kaleidoscope`
-  （V2.10.10 起 `Kaleidoscope.Security` 为 P/Invoke 薄封装，验签/指纹/挑战/防回拨水位全在
-  x64 原生库 `KxSecurityNative.dll`）。宿主侧唯一接线层是 `Services/SoftwareActivation.cs`
+  （V2.11.3：`Kaleidoscope.Security` 为 P/Invoke 薄封装，验签/指纹/挑战/防回拨水位全在
+  x64 原生库 `KxSecurityNative.dll`，源码 `ThirdParty/kaleidoscope/native/KxSecurityNative/`）。
+  宿主侧唯一接线层是 `Services/SoftwareActivation.cs`
   （注入产品身份、状态/文案、边沿事件），判定一律调 `LicenseGate`（`Refresh`/`IsProductionAllowed`/
   `TryActivate`/`NewChallenge`/`TryGetFingerprint`/`ClearActivation`）；**禁止**在宿主复制
   Base32/ECDSA/payload 解析或自己写校验分支。
-- **子模块只改产品表登记，其它保持上游原样**：`ThirdParty/kaleidoscope` 内只允许改授权产品表
-  （`Kaleidoscope/Security/LicenseCodec.Full.cs` 的 `ProductAgingTestSystem=0x4154` / `AGING` 前缀 /
-  展示名 `AgingTestSystem` + `TryParseDeviceCode` 分支、`LicenseCodec.cs` 同名常量、签发工具文案；
-  已随子模块 V2.10.11 落盘），改后需在子模块内提交并更新主仓库 submodule 指针；其它库文件不碰。
-  native 源码在本仓库 `native/KxSecurityNative/` 维护副本（含本产品产品表登记），
-  由 `scripts/build-native.ps1` 编译（MSBuild 目标 `BuildNativeSecurity` 在 `BeforeTargets="Build"`
-  自动调用，Content 把 `native\KxSecurityNative\bin\<Configuration>\KxSecurityNative.dll`
-  拷到输出目录）。改 native 源码后无需手拷 DLL，重新构建即可。
+- **子模块改动只限产品表登记与工具链缺陷修复，其它保持上游原样**：`ThirdParty/kaleidoscope` 内
+  已落：授权产品表（`Kaleidoscope/Security/LicenseCodec.Full.cs` 的 `ProductAgingTestSystem=0x4154` /
+  `AGING` 前缀 / 展示名 `AgingTestSystem` + `TryParseDeviceCode` 分支、`LicenseCodec.cs` 同名常量、
+  签发工具文案，V2.10.11）、`Tools/make-integrity.ps1` 的中文文件名验签切片修复
+  （`Test-Integrity` 原拿字符索引当字节数，中文 exe 名必验签失败；已改 `$utf8.GetBytes($unsignedText)`）。
+  库侧改动需在子模块内提交并更新主仓库 submodule 指针；其它库文件不碰。
+- **native 源码与构建统一走库（宿主不再保留副本）**：库 V2.11.0 起原生核源码
+  `ThirdParty/kaleidoscope/native/KxSecurityNative/`（含去明文常量与 `KX_RELEASE_GUARD`）与
+  `Tools/build-native.ps1` 入库，宿主 `native/`、`scripts/build-native.ps1` 已删除。csproj
+  `BuildNativeSecurity` 挂在 `BeforeTargets="BeforeBuild"` 调库脚本（**不能挂 `Build`**：会晚于
+  `BuildDependsOn` 里的 `CopyFilesToOutputDirectory`，首次构建 native 未产出即 MSB3030 拷贝失败），
+  Content 指向库 `native\KxSecurityNative\bin\<配置>\KxSecurityNative.dll` 拷进输出目录。
+  普通 Debug/Release 构建只产 plain native；发布链的 ReleaseGuard 版（反调试 + integrity.dat
+  自校验）与签名清单由 `obfuscated_release.ps1` 调库 `Tools/harden-release.ps1` 在最终发布目录生成。
 - **产品身份（唯一出处：库 `LicenseCodec` 产品表，宿主 `SoftwareActivation` 常量直接引用）**：
   产品 ID `0x4154`（ASCII `'A''T'`）、设备码前缀 `AGING`、展示名 `AgingTestSystem`、注册表根
   `Software\AgingTestSystem\License`；`SoftwareActivation.ProductId` 引用
   `LicenseCodec.ProductAgingTestSystem`、`DeviceCodePrefix` 引用 `LicenseCodec.DeviceCodePrefixAging`；
-  与 `native/KxSecurityNative/src/kx_security.cpp` 的产品表（`kProdAging`/`kDevicePrefixAging`/
-  `ProductName`）必须一致，新增产品先登记库产品表 + native 产品表再改宿主。状态文件沿用子模块缺省路径
+  与 `ThirdParty/kaleidoscope/native/KxSecurityNative/src/kx_security.cpp` 的产品表（`kProdAging`/
+  `kDevicePrefixAging`/`ProductName`）必须一致，新增产品先登记库产品表 + native 产品表再改宿主。
+  状态文件沿用子模块缺省路径
   `exe\MainSetting\LicenseState.ini`（激活记录 + 防回拨水位，native 走 kernel32 INI API 读写，
   gitignore 绝不入库）；`Setup()` 幂等注入 `LicenseGate.HostProductId`/`RegRootOverride`
   （已设覆盖点不覆盖，测试隔离可后置覆盖）。
@@ -927,27 +942,45 @@
   新增这类用例必须带 helper 自锁（存在性＋置脏照切行为，现场删 helper 即编译错）。
   脏提示是生产行为不许为测试阉割，只许用例侧绕行。
 
-## 部署诊断与混淆约定（V1.88.9，客户工控机调试期沉淀）
+## 部署诊断与混淆加固约定（V2.11.x 库统一加固链融合后）
 
-- **调试期轻保护、稳定后再混淆**：调试期只做 Release + 不发 pdb + 软件激活绑机器，
-  保证远程可排错；稳定（一两周无改动）后按 `tools/obfuscation/obfuscar.xml` 打混淆包。
-  该 xml 不接入构建（手动跑），发版归档缺一不可：mapping + 混淆后 exe MD5 + 对应 pdb +
-  `BuildWatermark.ReleaseLabel`（客户发回堆栈靠"水印版本→这套归档"反解）。
-- **日志正文不怕混淆，怕的是字符串反射**：AppLog/TestLog/Crash 记的是中文文案 +
-  `ex.Message`，重命名不影响可读；但 `GetProperty/GetMethod/GetField` 传字面量的地方
-  （DeviceConfig 全属性 / `SetDarkMode` / Json 模型属性）
-  改名即静默失效。新增模型类或字面量反射必须同步补 `obfuscar.xml` 的 Skip 行
-  （grep `GetProperty(|GetMethod(|GetField(` 全仓扫一遍）。
+- **发布包默认混淆 + 加固（`release/<版本>-obf/`）**：发版只走一键脚本
+  `.opencode/skills/agingtest-regression/scripts/obfuscated_release.ps1 -KeyFile <签发私钥>`
+  （缺私钥可用环境变量 `KX_SIGN_KEY_FILE` 或宿主已 gitignore 的 tool 目录私钥；私钥绝不入库/进包/
+  进归档），融合 kaleidoscope `Tools/obfuscate-host.ps1`（Obfuscar 2.2.50，全量改名含 public +
+  Unicode 混淆名 + `HideStrings=true` 字符串加密，宿主 exe + `Kaleidoscope.Core.dll` +
+  `Kaleidoscope.Security.dll` 3 模块同批）与 `Tools/harden-release.ps1`（ReleaseGuard 版
+  `KxSecurityNative.dll` 反调试 + integrity.dat 自校验；对包顶层全部 dll/exe 生成 ECDSA P-256 签名
+  `integrity.dat`，`KxSecurityNative.dll` 自动补入；**`烧屏测试控制中心.exe.config` 不进清单**——
+  现场要改连接参数；`Mapping.log` 对照表只进归档绝不进包）。产物三件验收缺一不可：产物验收
+  （JIT 全量探针 `BAD_METHODS=0` + 行为验收 + guard 自校验正负向/设备码）、真机冒烟（正常包 +
+  **Mock 数据包 `UseMockCommunication=true`**）、定稿 `make-integrity -Verify` 复核。
+  调试包用 `-DebugPackage`（不翻标记不混淆不加固、免私钥，仅联调用）。
+- **混淆配置在 `AgingTestSystem/obfuscar.xml`**（4 个占位符 `%IN_PATH%`/`%OUT_PATH%`/`%LOG_FILE%`/
+  `%FRAMEWORK_PATH%`，库脚本替换；不要写死路径）。保留契约：
+  `SkipNamespace AgingTestSystem.Models` / `Kaleidoscope.Models`（JSON 存盘 + `DeviceConfig` 全属性
+  `GetProperty` 反射）；非 Models 的 JSON DTO 用 `SkipType ... skipFields/skipProperties="true"`：
+  `PolicyGraph+LayoutFile`（PolicyLayout.json）、`UserManager+RememberedLogin`、
+  `MesReporter+MesItem`（MES 离线队列）、`StationCacheEntry`（StationSettings.json）；
+  字符串反射点：`WorkstationGridView`（SkipType 保留 FullName + SkipMethod 保留 `SetDarkMode`，
+  ThemeManager 按 FullName 判断并反射调用）、`CommunicationTestForm`（保留嵌套 `CircleButton` 名，
+  ThemeManager 按 `EndsWith("CircleButton")` 跳过通用换肤）。新增模型类/JSON DTO/字面量反射点必须
+  同步补 Skip 行（grep `GetProperty(|GetMethod(|GetField(` 全仓扫）；Obfuscar 2.2.50 的 `SkipType`
+  只跳过类型名、不跳过成员名（JSON 字段类必须带 skip 属性），`SkipMethod` 三元素 `type="类型全名"
+  name="成员名"` 分开写（`name="类型.成员"` 会被静默忽略）。第三方 dll 与 `KxSecurityNative.dll`
+  不进 Module（断言通过后原样补拷）。
+- **日志正文不怕混淆，怕的是字符串反射**：AppLog/TestLog/Crash 记的是中文文案 + `ex.Message`，
+  重命名不影响可读；`GetProperty/GetMethod/GetField` 传字面量的地方改名即静默失效——发版脚本的
+  behavior 验收/真机 Mock 冒烟专门兜这类回归。
 - **发版改 `BuildWatermark.ReleaseLabel`**（与 CHANGELOG 顶部小节同值）：主窗构造首行水印
-  + 崩溃正文嵌同一份；`IsObfuscatedBuild` 只在打混淆包时翻 true（回归里有恒 false 锁，
-  翻时同步改用例）。崩溃处理路径（`Program.cs` 两口 + `CrashLogWriter`）一律绝不抛异常，
+  + 崩溃正文嵌同一份；`IsObfuscatedBuild` 只在打混淆包时临时翻 true（finally 还原；回归里有恒 false
+  锁，翻时同步改用例）。崩溃处理路径（`Program.cs` 两口 + `CrashLogWriter`）一律绝不抛异常，
   落盘失败只在弹框里如实写"写入失败请截图"。
-- **发版只走一键脚本**（`.opencode/skills/agingtest-regression/scripts/obfuscated_release.ps1`，
-  构建→混淆→组包→三项验收→还原标记；产物 `release/<版本>-obf/` gitignore 永不入库）：
-  Obfuscar 的 Skip 三元素必须 `type="类型全名" name="成员名"` 分开写，
-  `name="类型.成员"` 会被静默忽略（V1.88.10 验收 A12 实锤）；新增 ps1 必须带 UTF-8 BOM
-  （PS5.1 无 BOM 解析中文直接 ParserError）；脚本里 XML 属性读写走显式 DOM
-  （`$_.value=` 适配器写法 `-File` 下抛错、交互式却正常）。
+- **发版链红线**：新增 ps1 必须带 UTF-8 BOM（PS5.1 无 BOM 解析中文直接 ParserError）；脚本里 XML
+  属性读写走显式 DOM（`$_.value=` 适配器写法 `-File` 下抛错、交互式却正常）；`integrity.dat`
+  生成后受保护文件一个字节都不能再改（验收/冒烟只读，复核用 `make-integrity.ps1 -Verify`）；
+  库脚本 `obfuscate-host.ps1` 以子进程 `powershell -File` 调用（内部用 `exit` 返回）；`Obfuscar
+  2.2.50` 缺工具时库脚本自动下载缓存到 `ThirdParty/kaleidoscope/Tools/obfuscar/`（库 gitignore）。
 
 ## 构建与验证命令
 
@@ -957,10 +990,12 @@
 ```
 
 - 构建成功标准：输出 `AgingTestSystem -> ...\bin\Debug\烧屏测试控制中心.exe` 且无 error。
-- **首次克隆后先拉子模块**：`git submodule update --init --recursive`（授权库 `ThirdParty/kaleidoscope`）；
-  native 授权核 `KxSecurityNative.dll`（x64）由 csproj 的 `BuildNativeSecurity` 目标在构建前
-  自动调用 `scripts/build-native.ps1 -Configuration $(Configuration)` 编译并拷到输出目录
-  （需要 VS C++ 工具链；`bin/` 产物被 gitignore，源码在 `native/KxSecurityNative/`）。
+- **首次克隆后先拉子模块**：`git submodule update --init --recursive`（授权/通用库 `ThirdParty/kaleidoscope`）；
+  native 授权核 `KxSecurityNative.dll`（x64）源码与构建脚本由库统一维护
+  （`ThirdParty/kaleidoscope/native/KxSecurityNative/` + `Tools/build-native.ps1`）；宿主 csproj 的
+  `BuildNativeSecurity` 目标在 `BeforeTargets="BeforeBuild"` 自动调用库脚本按 `$(Configuration)`
+  编译并拷到输出目录（需要 VS C++ 工具链；库 `bin/`/`obj/` 被库 gitignore）。发布链另由
+  `obfuscated_release.ps1` 调库 `Tools/harden-release.ps1` 编 ReleaseGuard 版并签 `integrity.dat`。
 - **新增 .cs 文件必须手工在 csproj 登记**（老式项目无通配，漏登记报 CS0246）：
   在 `<Compile Include="...">` 段按目录加一行（纯代码窗体加 `<SubType>Form</SubType>` 即可，
   无需 Designer/resx）。V1.67 实锤：5 个新文件漏登记编译全红。

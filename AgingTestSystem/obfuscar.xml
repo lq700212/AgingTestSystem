@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ============================================================
+     AgingTestSystem 发布混淆配置（Obfuscar 2.2.50，模板文件）
+
+     用法：不要手动运行本配置，请用一键发版脚本
+           .opencode\skills\agingtest-regression\scripts\obfuscated_release.ps1
+           （内部先构建 Release，再用库统一入口 ThirdParty\kaleidoscope\Tools\obfuscate-host.ps1
+            消费本模板；本文件只维护模块清单与 Skip 规则，**保留 4 个占位符不要写死路径**）：
+             %IN_PATH%        未混淆输入目录（发布脚本的临时目录，来自 bin\Release 拷贝）
+             %OUT_PATH%       混淆输出目录（干净目录，断言通过后再补拷未混淆依赖）
+             %LOG_FILE%       Obfuscar 日志（含"原名 ↔ 混淆名"对照表，归档为 Mapping.log，绝不随包分发）
+             %FRAMEWORK_PATH% .NET Framework 4.7.2 引用程序集目录（库脚本自动定位）
+
+     引用形状：分层引用（Kaleidoscope.Core + Kaleidoscope.Security 两个 csproj），
+     按库 V2.11.x「宿主接入混淆发布链」约定，把宿主 exe 与实际引用的两个分层 dll
+     放进同一批 Obfuscar 全量改名（跨程序集引用由同一批次重写）。
+
+     不列入 Module 的一律不碰（由发版脚本断言通过后原样补拷）：
+       - 第三方 dll（Newtonsoft.Json / NModbus / NModbus.Serial / SunnyUI /
+         SunnyUI.Common / DocumentFormat.OpenXml* / System.CodeDom）与原生
+         KxSecurityNative.dll：内部有反射或原生调用，混淆必崩；
+       - 运行时数据与配置（Users.json / Recipes.json / app.config 等）。
+
+     铁律【必须保留的契约】（改名即静默坏功能，都是本项目真实踩点）：
+       1) JSON 模型命名空间必须 SkipNamespace：
+          - AgingTestSystem.Models*（DeviceConfig / RecipeConfig / TestSession /
+            UserAccount 等：Newtonsoft.Json 按属性名存盘 + 策略页/设置表
+            typeof(DeviceConfig).GetProperty(key) 字符串反射全靠这些名字）；
+          - Kaleidoscope.Models*（库设备配置模型，DataContractJsonSerializer 字段名）。
+       2) 非 Models 命名空间里的 JSON DTO 必须保住成员名（SkipType + skipFields/skipProperties）：
+          - PolicyGraph+LayoutFile（PolicyLayout.json：version / nodes 字段）；
+          - UserManager+RememberedLogin（RememberedLogin.json：Role / Username / Password）；
+          - MesReporter+MesItem（MES 离线队列 JSON 字段）；
+          - StationCacheEntry（StationSettings.json 属性名）。
+          注：SkipType 只跳过类型名、不跳过成员名（Obfuscar 2.2.50 实测），所以
+          JSON 字段类必须带 skipFields="true"/skipProperties="true"。
+       3) 按类型全名/方法名字符串判断的宿主类型必须保留原名：
+          - WorkstationGridView：ThemeManager 用 GetType().FullName ==
+            "AgingTestSystem.Views.WorkstationGridView" 跳过通用换肤并
+            GetMethod("SetDarkMode") 反射调它的深色开关（SkipType + SkipMethod）；
+          - CommunicationTestForm+CircleButton：ThemeManager 用
+            typeName.EndsWith("CircleButton") 识别自绘圆形灯、不参与通用换肤
+            （保留外层与嵌套类型名；成员仍按全局规则改名）。
+       4) 外键第三方的 Sunny.UI.* 类型名判断（ThemeManager / IsWindowChromePassthrough）
+          针对未混淆的 SunnyUI.dll，不受本配置影响。
+
+     混淆口径（与库 Tools\obfuscate.xml 一致）：
+       - KeepPublicApi=false + HidePrivateApi=true + RenameProperties/Events/Fields=true：
+         public/private 全量改名（宿主 exe 与两个分层 dll 同批重写引用）；
+       - HideStrings=true：加密字符串常量（内部路径/提示语/授权相关字样 strings 搜不到）。
+         必须用 Obfuscar 2.2.50（obfuscate-host.ps1 内置缓存版本，旧版 HideStrings 写坏过 IL）；
+       - UseUnicodeNames=true：改名用难读 Unicode 字符；SkipEnums=true 保留枚举名
+         （枚举会进 JSON/日志/界面）；ReuseNames=false 不同实体不共用短名。
+
+     改混淆器版本 / 本配置 / Skip 规则后，发版脚本会强制跑：
+       ① obfuscate-host.ps1 字节视图断言（敏感明文消失 / 契约名保留 / 无 KX_DEV_LICENSE）；
+       ② 全量 JIT 探针（ObfuscationAcceptance jit，BAD_METHODS=0）；
+       ③ 行为验收（ObfuscationAcceptance behavior）+ guard 完整性正负向 + Mock 冒烟。
+     ============================================================ -->
+<Obfuscator>
+  <Var name="InPath" value="%IN_PATH%" />
+  <Var name="OutPath" value="%OUT_PATH%" />
+  <Var name="LogFile" value="%LOG_FILE%" />
+
+  <!-- 全局口径：全量改名（含 public）+ 字符串加密；语义保留项见下方 Skip -->
+  <Var name="KeepPublicApi" value="false" />
+  <Var name="HidePrivateApi" value="true" />
+  <Var name="RenameProperties" value="true" />
+  <Var name="RenameEvents" value="true" />
+  <Var name="RenameFields" value="true" />
+  <Var name="HideStrings" value="true" />
+  <Var name="SkipEnums" value="true" />
+  <Var name="UseUnicodeNames" value="true" />
+  <Var name="ReuseNames" value="false" />
+
+  <!-- 引用程序集解析目录（由 obfuscate-host.ps1 自动定位 .NET Framework 4.7.2） -->
+  <AssemblySearchPath path="%FRAMEWORK_PATH%" />
+
+  <!-- 库分层（Core / Security）与宿主 exe 同批混淆；Models 命名空间保留 JSON 字段名 -->
+  <Module file="%IN_PATH%\Kaleidoscope.Core.dll">
+    <SkipNamespace name="Kaleidoscope.Models" />
+  </Module>
+  <Module file="%IN_PATH%\Kaleidoscope.Security.dll" />
+
+  <!-- 宿主 exe：配置模型/JSON DTO/字符串反射点保留原成员名，其余全量改名 -->
+  <Module file="%IN_PATH%\烧屏测试控制中心.exe">
+    <!-- JSON 模型 + DeviceConfig 全属性字符串反射（策略/设置表） -->
+    <SkipNamespace name="AgingTestSystem.Models" />
+
+    <!-- 非 Models 的 JSON DTO：保留类型名 + 字段/属性名（PolicyLayout.json） -->
+    <SkipType name="^AgingTestSystem\.Views\.PolicyGraph.*" skipFields="true" skipProperties="true" />
+
+    <!-- RememberedLogin.json（Role/Username/Password 属性名） -->
+    <SkipType name="^AgingTestSystem\.Services\.UserManager.*" skipFields="true" skipProperties="true" />
+
+    <!-- MES 离线队列 JSON（MesItem 的 Url/Json/Headers/CreatedAt 字段） -->
+    <SkipType name="^AgingTestSystem\.Services\.MesReporter.*" skipFields="true" skipProperties="true" />
+
+    <!-- StationSettings.json（StationCacheEntry 属性名） -->
+    <SkipType name="^AgingTestSystem\.Services\.StationCacheEntry$" skipFields="true" skipProperties="true" />
+
+    <!-- ThemeManager 按 FullName 判断 + GetMethod("SetDarkMode") 反射 -->
+    <SkipType name="^AgingTestSystem\.Views\.WorkstationGridView$" />
+    <SkipMethod type="AgingTestSystem.Views.WorkstationGridView" name="SetDarkMode" />
+
+    <!-- ThemeManager 用 typeName.EndsWith("CircleButton") 识别自绘圆形灯（嵌套类型保留名） -->
+    <SkipType name="^AgingTestSystem\.Dialogs\.CommunicationTestForm.*" />
+  </Module>
+</Obfuscator>

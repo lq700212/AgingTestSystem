@@ -50,35 +50,88 @@ powershell -ExecutionPolicy Bypass -Command "& '.opencode\skills\agingtest-regre
 - 判定标准：退出码 0 = 全绿；输出末尾 `PASS = n FAIL = 0 / ALL PASS`。
   失败时会打印每条失败断言的名称与实际值明细。
 
-## 一点六、发版（混淆包）流水线（V1.88.10：调试期也要能发混淆包）
+## 一点六、发版（混淆加固包）流水线（kaleidoscope V2.11.x 加固链融合）
 
-- **一键发版**（版本缺省读 `BuildWatermark.ReleaseLabel`，工作区脏默认拒绝）：
-  `powershell -ExecutionPolicy Bypass -File ".opencode\skills\agingtest-regression\scripts\obfuscated_release.ps1"`
-  六步全自动：前置检查 → Release 构建（临时翻 `IsObfuscatedBuild` 为 true，打完 finally 还原，
-  日常 Debug 包不受影响）→ Obfuscar 混淆 → 组包 → 三项验收 → 还原校验。
-  看到 `发版成功 + 验收全过` 才算成；退出码 1=构建/混淆挂、2=验收挂、3=环境缺、4=工作区脏。
-  调试期加 `-DebugPackage` 打调试包（不翻标记不混淆，产物 `release/<版本>-dbg/`，其余同路；
-  构建一律 Rebuild，增量 Build 会残留上次的标记）。
-- **产物**（`release/<版本>-obf/`，gitignore 永不入库）：`包/`（混淆 exe＋依赖 dll＋exe.config＋
-  部署说明.txt，无 pdb/源码/旧数据，整包拷工控机）＋`归档/`（Mapping.txt＋全包 MD5＋pdb＋
-  本次配置＋版本.txt 含 git 号与当时工作区diff，客户堆栈反解全靠它）。
-- **三项验收**（挂任何一项都不许发）：A 行为 12 项（`tests/ObfuscationAcceptance.cs` behavior
-  模式：水印版本＋混淆版标记/日志落盘/策略反射全命中/JSON 往返/规则/激活/两窗联想字段，
-  其中 A12 专抓 Skip 写法错）；B 元数据对账（dump 两边 Models 清单逐行 diff，一字不差）；
-  C 真机冒烟（混淆 exe 活 22s＋AppLog 首行水印正确＋零 Crash 文件）。
-- **验收跑器双进程是强制的**：同名同版本程序集在同一 AppDomain 只能存在一份
-  （执行态和反射态都按 identity 归一），对账必须"各 dump 一份文本再 diff"，
-  合进程必报"已从其他位置加载"（实测）。
-- **前置依赖**：`dotnet tool install -g Obfuscar.GlobalTool`（命令 `obfuscar.console`，
-  发版脚本缺了会自动装）；混淆配置模板 `tools/obfuscation/obfuscar.xml`
-  （`ExtraFrameworkFolders` 指 v4.7.2 引用目录，升级目标框架同步改；InPath/OutPath
-  发版脚本按绝对路径生成，Obfuscar 新版只认绝对路径）。
-- **改了发版链要知道**：`obfuscated_release.ps1` 与 `tests/ObfuscationAcceptance.cs`
-  都在 `$FullPatterns` 覆盖下（scripts/验收器改动兜底全量回归；两份用例源码改动走
-  TESTONLY fast path，见一点五）；新增 ps1 必须带
-  UTF-8 BOM（PS5.1 无 BOM 解析中文直接 ParserError，实测）；XML 属性读写走
-  SelectSingleNode＋SetAttribute（`$_.value=` 适配器写法在 `-File` 下抛
-  XmlNodeSetShouldBeAString，交互式却正常，原因未明，显式 DOM 最稳）。
+- **一键发版**（版本缺省读 `BuildWatermark.ReleaseLabel`，工作区脏默认拒绝；**必须提供签发私钥**）：
+  `powershell -ExecutionPolicy Bypass -File ".opencode\skills\agingtest-regression\scripts\obfuscated_release.ps1" -KeyFile <LicenseSignKey.dat 路径>`
+  （私钥缺省读环境变量 `KX_SIGN_KEY_FILE`，其次 `tools\LicenseIssuer\LicenseSignKey.dat`（已 gitignore）；
+  私钥只在厂商电脑，绝不入库、绝不进包/归档）。
+  全流程：前置检查 → Release Rebuild（临时翻 `IsObfuscatedBuild=true`，finally 还原）→
+  **库统一混淆入口** `ThirdParty\kaleidoscope\Tools\obfuscate-host.ps1`（Obfuscar 2.2.50，缺失自动从
+  nuget 下载并缓存库 `Tools\obfuscar\`）按 `AgingTestSystem\obfuscar.xml` 同批混淆 3 模块：
+  `烧屏测试控制中心.exe` + `Kaleidoscope.Core.dll` + `Kaleidoscope.Security.dll`
+  （全量改名含 public + Unicode 混淆名 + `HideStrings=true` 字符串加密；脚本内字节视图断言
+  敏感明文消失 / `AgingTestSystem.Models`+`Kaleidoscope.Models` 契约保留 / 无 `KX_DEV_LICENSE`）→
+  组包 + **库加固入口** `ThirdParty\kaleidoscope\Tools\harden-release.ps1`（编 ReleaseGuard 版
+  `KxSecurityNative.dll` 覆盖 plain：反调试 + integrity.dat 自校验；扫描 native 明文；对包顶层
+  全部 dll/exe 生成并签名 `integrity.dat`（`KxSecurityNative.dll` 自动补入；**`exe.config` 不在
+  清单内，现场可改设备参数**）并复核）→ 三项验收 → 归档 → 还原校验。
+  看到 `发版成功 + 验收全过` 才算成；退出码 1=构建/混淆/加固挂、2=验收挂、3=环境缺（私钥/库工具）、
+  4=工作区脏。-DebugPackage 打调试包（不翻标记不混淆不加固、免私钥，产物 `release/<版本>-dbg/`）。
+- **产物**（`release/<版本>-obf/`，gitignore 永不入库）：`包/`（混淆后 exe + Kaleidoscope 两个
+  分层 dll + 未混淆第三方 dll + ReleaseGuard 版 `KxSecurityNative.dll` + 签名 `integrity.dat` +
+  exe.config + 部署说明.txt，无 pdb/源码/旧数据/映射表，整包拷工控机）＋`归档/`（`Mapping.log`
+  原名↔混淆名对照＋`obfuscar.xml`＋pdb＋MD5.txt＋版本.txt 含 git 号与当时工作区 diff；
+  **映射表只留归档，绝不进包**）。
+- **三项验收**（挂任何一项都不许发，`tests/ObfuscationAcceptance.cs` 在发布包副本上跑）：
+  - A 产物验收：`jit` 对 3 个混淆模块全部方法 `RuntimeHelpers.PrepareMethod` 要求
+    `BAD_METHODS=0`（防旧版 HideStrings 坏 IL 事故）；`behavior` 验包纪律（无 pdb/Mapping）＋
+    Models JSON 契约（DeviceConfig/RecipeConfig/TestSession/UserAccount）＋
+    `DeviceConfig` 属性名反射全命中＋`WorkstationGridView` 全名/`SetDarkMode` 保留＋
+    **策略导出/导入往返**（按方法签名反射定位被改名类：`ToPolicyDict` 27 键全量→
+    `WriteExportFile` 写纯字典 JSON→`ReadImportFile` 逐项读回一致→预置 A/C 值正确→
+    导入脏 key 过滤→`ValidateValue` 导出值全过/非法枚举被拦，B7/B8）；
+    `guard` 按序号调 native `SelfCheck`：合法 `integrity.dat`=0、篡改受保护文件 1 字节=-6、
+    还原=0，并验 `AGING-` 设备码/前缀/展示名/错码中文原因；
+  - B 真机冒烟：正常包 22s 存活＋AppLog 首行水印（含版本与"混淆版"）＋零 Crash；
+    **Mock 数据冒烟**（副本把 `UseMockCommunication` 改 true 再启动 22s，验证 Mock 气压表/
+    IO/送风机/功率计初始化链路无崩溃）；
+  - C 定稿复核：`make-integrity.ps1 -Verify`（受保护文件一个字节都不能变）＋发布包纪律
+    （无 pdb/Mapping/私钥/运行时 json）。
+- **混淆配置** `AgingTestSystem\obfuscar.xml`（保留 4 个占位符 `%IN_PATH%`/`%OUT_PATH%`/
+  `%LOG_FILE%`/`%FRAMEWORK_PATH%`，不写死路径）：
+  - `SkipNamespace AgingTestSystem.Models` / `Kaleidoscope.Models`（JSON 属性名 + DeviceConfig
+    字符串反射）；非 Models 的 JSON DTO 用 `SkipType ... skipFields/skipProperties="true"`：
+    `PolicyGraph+LayoutFile`（PolicyLayout.json）、`UserManager+RememberedLogin`、
+    `MesReporter+MesItem`（MES 离线队列）、`StationCacheEntry`（StationSettings.json）；
+  - 字符串反射点：`WorkstationGridView`（`SkipType` 保留全名 + `SkipMethod SetDarkMode`，
+    ThemeManager 按 FullName 判断并反射调用）、`CommunicationTestForm`（保留嵌套
+    `CircleButton` 全名，ThemeManager 按 `typeName.EndsWith("CircleButton")` 跳过通用换肤）；
+  - 新增模型类/JSON DTO/字符串反射点（`GetProperty/GetMethod/GetField` 传字面量）必须同步补
+    `obfuscar.xml` 的 Skip 行；新增按 FullName 判断的宿主类型必须 SkipType；
+  - **策略导入导出为什么不受混淆影响（已由 behavior B7/B8 锁死）**：导出文件是
+    `Dictionary<string,string>` 的缩进 JSON（无类型信息），键名来自 `PolicyKeys` 编译期字符串常量
+    （`HideStrings` 只是加密存储、运行时还原同一文本），值由 `DeviceConfig`（Models 已 Skip）反射取值；
+    `ProjectPolicyStore`/`PolicyPresets`/`SettingsForm` 虽被全量改名，但调用全在编译期直接引用，
+    JSON 读写与 `ValidateValue` 都不依赖任何被改名的类型名/成员名；
+  - 第三方 dll（Newtonsoft.Json / NModbus / SunnyUI / OpenXml / System.CodeDom）与
+    `KxSecurityNative.dll` 不进 Module（断言通过后原样补拷）。
+- **改了发版链要知道**：`obfuscated_release.ps1`、`ObfuscationAcceptance.cs`、`obfuscar.xml`
+  改动走 `$FullPatterns` 兜底全量回归；ps1 必须 UTF-8 with BOM（PS5.1 无 BOM 解析中文直接
+  ParserError，实测）；XML 属性读写走 SelectSingleNode＋SetAttribute（`$_.value=` 适配器写法在
+  `-File` 下抛 XmlNodeSetShouldBeAString，显式 DOM 最稳）。
+- **前置依赖**：kaleidoscope 子模块 V2.11.3+（`Tools\obfuscate-host.ps1` / `harden-release.ps1` /
+  `make-integrity.ps1` / `build-native.ps1`）、VS「使用 C++ 的桌面开发」（编 guard native）、
+  dotnet（构建 IntegritySigner）、Obfuscar 2.2.50（库脚本自动下载缓存到 `Tools\obfuscar\`，
+  离线机器需预放缓存或传 `-ObfuscarExe`）。
+- **库侧踩坑修复**：`ThirdParty/kaleidoscope/Tools/make-integrity.ps1` 的 `Test-Integrity`
+  原先拿字符索引 `$unsignedEnd` 当字节数切片做 SHA256 验签，清单文件名含中文
+  （`烧屏测试控制中心.exe` 占 3 字节/字）时验签必失败；已改为
+  `$utf8.GetBytes($unsignedText)` 重编码后再算哈希（文件本身有效，native 按字节验签正常）。
+- **发版前混淆包实机走查（Mock，不可省）**：把 `release/<版本>-obf/包` 拷到临时目录、
+  把 `exe.config` 的 `UseMockCommunication` 改 `true`，按序点一遍并看 `Logs` 无 `Crash_*.log`：
+  ①启动（AppLog 首行水印含版本+"混淆版"+64位；首轮 Mock 采集在线 72/72；**顶栏
+  “当前项目/当前操作权限/通讯模块状态”三段一行完整不换行**——125% DPI 下字体被 Sunny DPIScale 缩为 7.2pt，须真窗截图核）；
+  ②操作员点参数设置被权限提示拦住 → 用户权限切管理员登录 → 关于→设置表（分类/配置键名/中文说明加载，
+  验证 DeviceConfig 反射）；公共参数窗、配方管理窗；
+  ③参数设置→工艺策略：节点/连线渲染 → 点节点看右栏编辑器（含高级折叠）→ 改一项保存本节点
+  （应弹"已保存并即时生效"并落盘 `Projects/<项目>/Policy.json` + `CustomPolicy.json`）→
+  点【导出策略】选预置/自定义存一个 json 文件 → 点【导入策略】选该文件并确认
+  （应弹"已导入到【自定义】并即时生效（共 N 项）"，N=27，`Policy.json`/`CustomPolicy.json` 刷新正常）→ 关窗；
+  ④关于→软件授权：设备码 `AGING-…` 正确、错码报中文原因；
+  ⑤点选工位（勾选联动开真空+上电：Mock IO 绿块+选中✓）→ 启动运行→确认→真空建立→按全局/配方时长到点
+  自动完成（TestLog 记"完成"）；再启动后点停止（确认窗→TestLog 记"中止"）；
+  ⑥关窗退出正常、无 Crash、`Users.json`/`Recipes.json`/策略 json 读写正常。
 
 ## 二、目录结构与职责
 
@@ -89,10 +142,10 @@ agingtest-regression/
 │   ├── build_and_test.ps1    ← 一键流水线（构建→冒烟→回归），退出码 1/2/3 区分阶段
 │   ├── smoke_test.ps1        ← 冒烟：启动真 exe → 轮询存活 → Stop-Process
 │   ├── run_unit_tests.ps1    ← 拷贝产物到 %TEMP% 隔离 run 目录 → csc 编译 harness → 运行
-│   └── obfuscated_release.ps1 ← 一键混淆发版（构建→混淆→组包→三项验收→还原标记），见一点六
+│   └── obfuscated_release.ps1 ← 一键混淆加固发版（构建→库混淆→加固→三项验收→还原标记），见一点六
 └── tests/
     ├── TestRunner.cs         ← 主用例源码（加用例先看这里；DeviceManager 端到端用例在 DeviceManagerIntegrationTests.cs，两个文件都会被回归编译）
-    └── ObfuscationAcceptance.cs ← 混淆验收跑器（behavior/dump 双模式，见一点六）
+    └── ObfuscationAcceptance.cs ← 发布包验收跑器（jit/guard/behavior 三模式，见一点六）
 ```
 
 ## 三、测试覆盖范围（48 个模块，2692 断言）

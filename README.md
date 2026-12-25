@@ -70,11 +70,11 @@ Mock 与真机一键切换，不接线也能演示全流程。
 # 1. 拉代码
 git clone https://github.com/lq700212/AgingTestSystem.git
 cd AgingTestSystem
-git submodule update --init --recursive   # 授权子模块 ThirdParty/kaleidoscope
+git submodule update --init --recursive   # 授权/通用库子模块 ThirdParty/kaleidoscope（含 native 授权核源码与加固工具链）
 
 # 2. 构建（VS 自带 MSBuild；找不到先定位：
 #    Get-ChildItem 'C:\Program Files*\Microsoft Visual Studio' -Recurse -Filter MSBuild.exe | Select -First 1）
-#    构建前自动调用 scripts/build-native.ps1 编译原生授权核 KxSecurityNative.dll（x64，需 VS C++ 工具链）
+#    构建前自动调用库脚本 ThirdParty/kaleidoscope/Tools/build-native.ps1 编译原生授权核 KxSecurityNative.dll（x64，需 VS C++ 工具链）
 & "D:\Program Files\Microsoft Visual Studio\18\Enterprise\MSBuild\Current\Bin\MSBuild.exe" `
   AgingTestSystem/AgingTestSystem.csproj /p:Configuration=Debug /p:Platform=AnyCPU /t:Build /nologo /v:m
 
@@ -173,7 +173,10 @@ graph LR
 - **软件激活**：Kaleidoscope 授权核（原生 `KxSecurityNative.dll`，产品 `AgingTestSystem`），
   设备码 `AGING-…` ＋ 厂商签发激活码（永久/试用两档），不阻断生产；授权记录存程序目录
   `MainSetting\LicenseState.ini`（一机一码，别删别拷到别的机器）。
-- **发版**：走一键脚本 `obfuscated_release.ps1`（构建 → 混淆 → 组包 → 验收；
-  产物含 mapping ＋ exe MD5 ＋ pdb ＋ 版本水印，缺一不可）。
+- **发版**：走一键脚本 `obfuscated_release.ps1 -KeyFile <签发私钥>`（构建 → 库统一混淆
+  `obfuscate-host.ps1`（Obfuscar 2.2.50，全量改名+字符串加密，宿主 exe + `Kaleidoscope.Core.dll` +
+  `Kaleidoscope.Security.dll` 3 模块同批）→ 组包 → 加固 `harden-release.ps1`（ReleaseGuard 版
+  `KxSecurityNative.dll` 反调试+自校验 + ECDSA 签名 `integrity.dat`）→ JIT/行为/guard/正常+Mock 冒烟
+  验收；产物 `release/<版本>-obf/`，`包/` 不含 pdb/映射表，`Mapping.log` 只进 `归档/` 供内部反解堆栈）。
 - **运行时文件不入库**：配方/工位设置/策略跟项目走（`Projects/<项目>/`），
   用户/快照/日志/激活文件跟机器，都已 gitignore。
