@@ -1,0 +1,3220 @@
+<!DOCTYPE html>
+<!-- data-stack 决定"落地映射"以哪套技术栈为主：winforms | wpf
+     两套映射同时内置在规范视图里，data-stack 只决定哪张卡片高亮为目标栈。 -->
+<html lang="zh-CN" data-variant="a" data-scheme="dark" data-motion="on" data-state="default" data-stack="winforms">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>烧屏测试控制中心 · UI 设计稿工作台</title>
+<!-- 生成信息：2026-11-16 · galaxy 组件库：E:\Project\galaxy -->
+<!--
+  ============================================================================
+  UI 设计稿工作台模板（ui-mockup-studio）
+  ============================================================================
+  这不是一张静态图，而是一个可点击、可切换、可演示跳转与动效的设计工作台。
+
+  结构约定（改稿只动这三处）：
+    1) <section class="page" data-page="唯一id"> … </section>   一屏界面 = 一个 section
+    2) <div class="dlg-modal" data-dialog="唯一id"> … </div>    一个弹窗 = 一个 dlg-modal
+    3) <button data-go="页面id"> / <button data-open="弹窗id">  跳转与弹窗全部用 data 属性声明
+
+  跳转关系图和总览缩略图由 JS 自动从 data-go / data-open 生成，不用手画。
+  5 套设计方案 = 5 组 CSS 变量（html[data-variant="a".."e"]），页面 DOM 只写一次。
+  明暗主题与方案正交（html[data-scheme="dark"|"light"]），任意方案都能切深浅。
+
+  新增页面：复制一个 <section class="page">，改 data-page / data-title / data-group，
+  左栏导航、总览、流程节点、检查脚本会自动收录，不需要改 JS。
+  ============================================================================
+-->
+<style>
+/* ==========================================================================
+   0. Reset 与设计稿外壳（外壳自身不参与方案换肤，始终是中性深色工作台）
+   ========================================================================== */
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{
+  background:#0a0e14;color:#dbe4f0;
+  font-family:"Microsoft YaHei UI","微软雅黑",Inter,system-ui,sans-serif;
+  font-size:13px;line-height:1.5;overflow:hidden;
+}
+button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
+input,select{font:inherit;color:inherit}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:#2a3648;border-radius:6px;border:2px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ==========================================================================
+   1. 方案 Token：5 套设计语言 × 明暗正交
+   --------------------------------------------------------------------------
+   方案个性 = 主色 / 圆角 / 密度 / 阴影 / 标题渐变
+   明暗基础 = 背景 / 面板 / 边框 / 文字 / 输入框
+   任何页面只用 var(--xxx)，禁止写死色值 —— 这样 5 套方案才能一键切换。
+   ========================================================================== */
+
+/* —— 明暗基础层 —— */
+html[data-scheme="dark"]{
+  --bg:#0b1526;--panel:#101a2e;--panel2:#15233c;--bar:#0f182a;
+  --border:#22314f;--sepline:#2a3c5e;--fg:#e8eff9;--muted:#8ea6c5;
+  --input:#0d1729;--rowalt:#12203a;--rowhover:#182a48;--theadbg:#152238;--theadfg:#9fb6d4;
+  --shadow:0 14px 44px rgba(0,0,0,.55);
+  --grid:rgba(34,211,238,.09);
+  --ok:#10b981;--warn:#f59e0b;--ng:#ef4444;
+  --okdim:rgba(16,185,129,.14);--warndim:rgba(245,158,11,.13);--ngdim:rgba(239,68,68,.13);
+  --okglow:0 0 14px rgba(16,185,129,.5);--warnglow:0 0 12px rgba(245,158,11,.45);
+  --ngglow:0 0 12px rgba(239,68,68,.4);
+  --oncolor:#fff;--tippanel:#1a2331;
+  /* 卡片层：结构（圆角/内边距/间距）走 --radius/--pad/--gap，
+     质感（描边/高光/投影）单独一组 —— 换方案只换质感，卡片规则不动。 */
+  --card-line:#26364f;--card-hi:rgba(255,255,255,.055);
+  --card-lift:0 10px 26px rgba(0,0,0,.42);--card-hover-border:#31456b;
+  --card-well:#0c1524;--glass-bg:rgba(16,26,46,.78);--glass-line:rgba(34,49,79,.7);
+}
+html[data-scheme="light"]{
+  --bg:#f6f7fb;--panel:#ffffff;--panel2:#fafbff;--bar:#ffffff;
+  --border:#e3e6ef;--sepline:#e8ebf3;--fg:#1c2333;--muted:#6b7690;
+  --input:#ffffff;--rowalt:#fafbfe;--rowhover:#f1f4fb;--theadbg:#f2f4fa;--theadfg:#5d6880;
+  --shadow:0 12px 36px rgba(60,72,110,.16);
+  --grid:rgba(80,100,160,.10);
+  --ok:#0b7a55;--warn:#b45309;--ng:#cf4343;
+  --okdim:#e6f7ef;--warndim:#fdf3e2;--ngdim:#fdeeee;
+  --okglow:none;--warnglow:none;--ngglow:none;
+  --oncolor:#fff;--tippanel:#ffffff;
+  /* 浅色下 1px 描边必须比 --border 深半档，否则白卡漂在白底上看不出"有边" */
+  --card-line:#dbe0ea;--card-hi:rgba(255,255,255,.95);
+  --card-lift:0 10px 24px rgba(60,72,110,.13);--card-hover-border:#c9d3e6;
+  --card-well:#f7f9fd;--glass-bg:rgba(255,255,255,.82);--glass-line:rgba(227,230,239,.8);
+}
+html{
+  --card-r:var(--radius);--card-r-sm:calc(var(--radius) - 4px);
+  --card-r-xs:clamp(2px, calc(var(--radius) - 6px), 8px);
+  --card-pad:var(--pad);--card-gap:var(--gap);
+}
+
+/* —— A 深夜中控：工业蓝 + 紧凑 + 小圆角 —— */
+html[data-variant="a"]{
+  --primary:#3e8bff;--primary2:#22d3ee;--primarydim:rgba(62,139,255,.13);
+  --primaryglow:rgba(62,139,255,.42);
+  --titlegrad:linear-gradient(135deg,#1e3a8a,#22d3ee);
+  --badgegrad:linear-gradient(135deg,#3e8bff,#22d3ee);
+  --radius:10px;--btnradius:8px;--gap:14px;--pad:16px;--fs:13px;
+  --accent:#22d3ee;
+}
+/* —— B 极简留白：黑白灰 + 大留白 + 细边框 —— */
+html[data-variant="b"]{
+  --primary:#2563eb;--primary2:#0f172a;--primarydim:rgba(37,99,235,.08);
+  --primaryglow:rgba(37,99,235,.18);
+  --titlegrad:linear-gradient(135deg,#0f172a,#334155);
+  --badgegrad:linear-gradient(135deg,#2563eb,#60a5fa);
+  --radius:12px;--btnradius:9px;--gap:20px;--pad:22px;--fs:13.5px;
+  --accent:#2563eb;
+}
+/* —— C 渐变活力：紫青渐变 + 胶囊按钮 —— */
+html[data-variant="c"]{
+  --primary:#6366f1;--primary2:#22b1cf;--primarydim:rgba(99,102,241,.09);
+  --primaryglow:rgba(99,102,241,.3);
+  --titlegrad:linear-gradient(135deg,#6366f1,#22b1cf);
+  --badgegrad:linear-gradient(135deg,#6366f1,#22b1cf);
+  --radius:16px;--btnradius:99px;--gap:16px;--pad:18px;--fs:13px;
+  --accent:#22b1cf;
+}
+/* —— D 高密度灰蓝：数据密集 + 6px 圆角 + 小字号 —— */
+html[data-variant="d"]{
+  --primary:#2563eb;--primary2:#0284c7;--primarydim:rgba(37,99,235,.10);
+  --primaryglow:rgba(37,99,235,.2);
+  --titlegrad:linear-gradient(135deg,#1e3a5f,#0284c7);
+  --badgegrad:linear-gradient(135deg,#2563eb,#0284c7);
+  --radius:6px;--btnradius:5px;--gap:9px;--pad:11px;--fs:12px;
+  --accent:#0284c7;
+}
+/* —— E 暗夜霓虹：近黑 + 霓虹青 + 发光边 —— */
+html[data-variant="e"]{
+  --primary:#22d3ee;--primary2:#a3e635;--primarydim:rgba(34,211,238,.1);
+  --primaryglow:rgba(34,211,238,.35);
+  --titlegrad:linear-gradient(135deg,#07131c,#22d3ee);
+  --badgegrad:linear-gradient(135deg,#22d3ee,#a3e635);
+  --radius:12px;--btnradius:10px;--gap:14px;--pad:16px;--fs:13px;
+  --accent:#22d3ee;
+}
+/* 方案自身的明暗底色微调（正交覆盖，保证每套方案的气质一致） */
+html[data-variant="b"][data-scheme="dark"]{--bg:#0d1117;--panel:#151b24;--panel2:#1a212c;--bar:#11161e;--border:#242c39}
+html[data-variant="b"][data-scheme="light"]{--bg:#fbfbfc;--panel:#ffffff;--border:#e7e9ee}
+html[data-variant="c"][data-scheme="dark"]{--bg:#0f1120;--panel:#171a2e;--panel2:#1d2138;--bar:#141628;--border:#2a2f4d}
+html[data-variant="c"][data-scheme="light"]{--bg:#fafaff;--panel:#ffffff;--border:#e6e4f4}
+html[data-variant="d"][data-scheme="dark"]{--bg:#0c121a;--panel:#121a24;--panel2:#17212d;--bar:#0f161f;--border:#202c3b}
+html[data-variant="d"][data-scheme="light"]{--bg:#f4f6f9;--panel:#ffffff;--border:#dfe4ec}
+html[data-variant="e"][data-scheme="dark"]{--bg:#05080d;--panel:#0a1119;--panel2:#0f1822;--bar:#070c12;--border:#16303a}
+html[data-variant="e"][data-scheme="light"]{--bg:#f5fbfc;--panel:#ffffff;--border:#d9e9ee}
+
+/* —— 五套方案的卡片质感微差（同一套卡片规则，换方案换气质）——
+   A 描边 + 顶缘高光（默认，工业仪表）；B 无高光 + 极淡投影（纸面极简）；
+   C 投影更大更柔（圆润）；D 无高光无投影（密度优先，接近表格）；E 青色高光 + 发光（霓虹）。
+   只覆盖质感 Token，卡片的结构/间距/语义规则一条不动 ——
+   评审看到"每套方案长得不一样"，落地时用的仍是同一套工程约定。 */
+html[data-variant="b"][data-scheme="dark"]{--card-hi:transparent;--card-lift:none;--card-hover-border:#2c3646;--card-line:#252f3f}
+html[data-variant="b"][data-scheme="light"]{--card-hi:transparent;--card-lift:0 1px 2px rgba(60,72,110,.05);--card-hover-border:#d8dce6;--card-line:#e2e5ec}
+html[data-variant="c"][data-scheme="dark"]{--card-hi:rgba(255,255,255,.07);--card-lift:0 16px 36px rgba(0,0,0,.5);--card-line:#2b3050}
+html[data-variant="c"][data-scheme="light"]{--card-hi:rgba(255,255,255,.95);--card-lift:0 16px 34px rgba(80,80,150,.16);--card-line:#e0ddf0}
+html[data-variant="d"][data-scheme="dark"]{--card-hi:transparent;--card-lift:none;--card-hover-border:#26374a;--card-line:#1f2b3a}
+html[data-variant="d"][data-scheme="light"]{--card-hi:transparent;--card-lift:none;--card-hover-border:#cfd6e2;--card-line:#d8dee8}
+html[data-variant="e"][data-scheme="dark"]{--card-hi:rgba(34,211,238,.14);--card-lift:0 0 24px rgba(34,211,238,.12);--card-line:#17323d}
+html[data-variant="e"][data-scheme="light"]{--card-hi:rgba(255,255,255,.95);--card-lift:0 10px 24px rgba(34,150,166,.14);--card-line:#d3e6ec}
+
+/* ==========================================================================
+   2. 外壳布局：顶栏 / 左栏导航 / 舞台 / 右栏说明
+   ========================================================================== */
+.studio{
+  height:100vh;display:grid;
+  grid-template-rows:54px 1fr;
+  grid-template-columns:240px minmax(0,1fr) 288px;
+  grid-template-areas:"top top top" "side stage insp";
+}
+/* —— 顶栏 —— */
+.tb{
+  grid-area:top;display:flex;align-items:center;gap:14px;padding:0 16px;
+  background:#0d131c;border-bottom:1px solid #1e2836;z-index:60;
+}
+.tb-brand{display:flex;align-items:center;gap:9px;min-width:0}
+.tb-logo{
+  width:28px;height:28px;border-radius:8px;flex:0 0 auto;
+  background:linear-gradient(135deg,#3e8bff,#22d3ee);
+  display:grid;place-items:center;font-size:13px;color:#fff;font-weight:800;
+}
+.tb-name{font-size:14px;font-weight:700;color:#eef4fc;white-space:nowrap}
+.tb-sub{font-size:11px;color:#6f8199;white-space:nowrap;margin-left:-4px}
+.tb-sep{width:1px;height:22px;background:#1f2a39;flex:0 0 auto}
+.tb-group{display:flex;align-items:center;gap:4px;background:#111925;border:1px solid #1d2735;border-radius:8px;padding:3px}
+.tb-group > button{
+  height:26px;padding:0 10px;border-radius:6px;font-size:12px;color:#93a5bc;
+  transition:all .16s;white-space:nowrap;
+}
+.tb-group > button:hover{color:#e6effb;background:#1a2534}
+.tb-group > button.on{background:#22314a;color:#cfe4ff;box-shadow:inset 0 0 0 1px #35507a}
+.tb-sp{flex:1}
+.tb-label{font-size:11px;color:#6f8199;white-space:nowrap}
+.tb-group > .tb-varbtn{width:28px;height:28px;padding:0;border-radius:7px;display:grid;place-items:center;font-size:12px;font-weight:800;color:#93a5bc;border:1px solid transparent}
+.tb-group > .tb-varbtn:hover{background:#1a2534;color:#fff}
+.tb-varbtn.on{background:var(--tbvar,#22314a);color:#fff;border-color:#3d5c8d}
+.tb-mini{height:28px;padding:0 9px;border-radius:7px;font-size:12px;color:#93a5bc;border:1px solid #1d2735;background:#111925}
+.tb-mini:hover{color:#fff;border-color:#2c3d52}
+.tb-mini.on{color:#cfe4ff;border-color:#35507a;background:#1b2940}
+
+/* —— 左栏 —— */
+.sb{
+  grid-area:side;background:#0b1017;border-right:1px solid #1a2330;
+  display:flex;flex-direction:column;min-height:0;
+}
+.sb-head{padding:11px 12px 8px;border-bottom:1px solid #161e29}
+.sb-search{
+  width:100%;height:30px;border-radius:7px;background:#111925;border:1px solid #1d2735;
+  color:#dbe4f0;padding:0 10px;font-size:12px;outline:none;
+}
+.sb-search:focus{border-color:#35507a;box-shadow:0 0 0 3px rgba(62,139,255,.12)}
+.sb-search::placeholder{color:#5b6b80}
+.sb-list{flex:1;overflow:auto;padding:8px 8px 20px}
+.sb-group{
+  display:flex;align-items:center;gap:6px;padding:8px 6px 5px;
+  font-size:10.5px;font-weight:700;letter-spacing:.6px;color:#5f7188;
+  text-transform:uppercase;user-select:none;
+}
+.sb-group .n{margin-left:auto;font-weight:600;color:#41506a}
+.sb-item{
+  display:flex;align-items:center;gap:7px;width:100%;text-align:left;
+  padding:6px 8px;border-radius:6px;font-size:12.5px;color:#a9bacc;
+  transition:all .14s;border-left:2px solid transparent;
+}
+.sb-item:hover{background:#131c28;color:#e8f2ff}
+.sb-item.on{background:#17243a;color:#dbeaff;border-left-color:#3e8bff}
+.sb-item .ic{width:15px;text-align:center;font-size:11px;opacity:.9;flex:0 0 auto}
+.sb-item .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sb-item .sz{font-size:9.5px;color:#4f6079;font-family:Consolas,monospace;flex:0 0 auto}
+.sb-item.is-dlg .ic{color:#c084fc}
+.sb-empty{padding:18px 10px;color:#4d5c70;font-size:12px;text-align:center}
+
+/* —— 舞台 —— */
+.stagewrap{grid-area:stage;display:flex;flex-direction:column;min-width:0;min-height:0;background:#070b11}
+.stagebar{
+  height:38px;flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:0 14px;
+  border-bottom:1px solid #151d28;background:#0a0f16;
+}
+.crumb{font-size:12px;color:#67788e;display:flex;align-items:center;gap:7px;min-width:0}
+.crumb b{color:#cfe0f3;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.crumb .dim{color:#3f4d60}
+.stagebar .sp{flex:1}
+.statebtns{display:flex;gap:3px;background:#111925;border:1px solid #1c2634;border-radius:6px;padding:2px}
+.statebtns button{height:22px;padding:0 8px;border-radius:4px;font-size:11px;color:#8b9db4}
+.statebtns button.on{background:#22314a;color:#cfe4ff}
+.zoombox{display:flex;align-items:center;gap:2px;background:#111925;border:1px solid #1c2634;border-radius:6px;padding:2px}
+.zoombox button{width:22px;height:22px;border-radius:4px;color:#8b9db4;font-size:13px;line-height:1}
+.zoombox button:hover{background:#1c2839;color:#fff}
+.zoombox span{min-width:42px;text-align:center;font-size:11px;color:#8b9db4;font-family:Consolas,monospace}
+.stage{
+  flex:1;min-height:0;overflow:auto;display:flex;align-items:flex-start;justify-content:center;
+  padding:22px;scroll-behavior:smooth;
+  background-image:radial-gradient(#141d29 1px,transparent 1px);background-size:22px 22px;
+}
+.stage.no-anim{scroll-behavior:auto}
+
+/* —— 页面容器：尺寸由 data-w/data-h 决定，缩放用 CSS zoom（不影响点击命中） —— */
+.page{
+  display:none;flex:0 0 auto;width:var(--pw,1440px);height:var(--ph,900px);
+  background:var(--bg);color:var(--fg);
+  border:1px solid var(--border);border-radius:12px;overflow:hidden;
+  box-shadow:0 22px 70px rgba(0,0,0,.55);
+  zoom:var(--zoom,1);
+  font-size:var(--fs);
+}
+/* 状态块：默认全隐藏，由 JS 按 html[data-state] 显示当前页对应块 */
+.state-block{display:none}
+.page.active{display:block;animation:sPageIn .34s cubic-bezier(.22,.9,.28,1)}
+html[data-motion="off"] .page.active{animation:none}
+
+/* —— 右栏说明 —— */
+.insp{
+  grid-area:insp;background:#0b1017;border-left:1px solid #1a2330;
+  display:flex;flex-direction:column;min-height:0;
+}
+.insp-scroll{flex:1;overflow:auto;padding:14px 14px 28px}
+.insp-kicker{font-size:10px;letter-spacing:1px;color:#526279;text-transform:uppercase;font-weight:700}
+.insp-title{font-size:17px;font-weight:700;color:#f0f6ff;margin:3px 0 4px}
+.insp-meta{font-size:11px;color:#66788f;font-family:Consolas,monospace}
+.insp-sec{margin-top:17px}
+.insp-sec h5{
+  font-size:10.5px;letter-spacing:.8px;color:#5c6f88;text-transform:uppercase;
+  margin-bottom:7px;font-weight:700;
+}
+.insp-sec p{font-size:12px;color:#a3b4c8;line-height:1.75}
+.insp-sec ul{list-style:none;display:flex;flex-direction:column;gap:6px}
+.insp-sec li{
+  font-size:12px;color:#a9bacc;line-height:1.7;padding-left:13px;position:relative;
+}
+.insp-sec li::before{content:"›";position:absolute;left:2px;color:#3e8bff;font-weight:700}
+.insp-chips{display:flex;flex-wrap:wrap;gap:5px}
+.insp-chip{
+  font-size:10.5px;padding:2px 8px;border-radius:99px;background:#131c28;
+  border:1px solid #1f2b3a;color:#8fa3ba;font-family:Consolas,monospace;
+}
+.insp-jump{
+  display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:7px;
+  background:#111925;border:1px solid #1c2634;font-size:12px;color:#9fb2c9;
+  width:100%;text-align:left;margin-bottom:5px;transition:all .15s;
+}
+.insp-jump:hover{border-color:#35507a;background:#17243a;color:#dbeaff}
+.insp-jump .to{margin-left:auto;color:#3e8bff;font-family:Consolas,monospace;font-size:11px}
+
+/* ==========================================================================
+   3. mockup 控件库（页面内部只用这些，配合 Token 自动换肤）
+   ========================================================================== */
+.app{width:var(--pw);height:var(--ph);display:flex;flex-direction:column;background:var(--bg);color:var(--fg);overflow:hidden}
+.app-bar{
+  height:46px;flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:0 14px;
+  background:var(--bar);border-bottom:1px solid var(--border);
+}
+.app-logo{
+  width:26px;height:26px;border-radius:7px;flex:0 0 auto;display:grid;place-items:center;
+  background:var(--badgegrad);color:#fff;font-size:12px;font-weight:800;
+}
+.app-title{font-size:13.5px;font-weight:700;white-space:nowrap}
+.app-title span{font-size:10px;font-weight:400;color:var(--muted);margin-left:6px;letter-spacing:.4px}
+.app-status{display:flex;gap:5px;margin-left:12px;flex-wrap:wrap}
+.app-right{margin-left:auto;display:flex;align-items:center;gap:6px}
+.plno{font-size:11px;color:var(--muted);font-family:Consolas,monospace;margin-right:4px}
+.app-body{flex:1;min-height:0;display:flex}
+.app-nav{
+  width:150px;flex:0 0 auto;background:var(--panel);border-right:1px solid var(--border);
+  padding:10px 8px;display:flex;flex-direction:column;gap:2px;
+}
+.nav-i{
+  display:flex;align-items:center;gap:7px;padding:7px 9px;border-radius:calc(var(--btnradius) - 1px);
+  font-size:12px;color:var(--muted);cursor:pointer;transition:all .14s;
+}
+.nav-i:hover{background:var(--rowhover);color:var(--fg)}
+.nav-i.active{background:var(--primarydim);color:var(--primary);font-weight:600}
+.nav-i .n{margin-left:auto;font-size:10px;opacity:.75}
+.app-main{flex:1;min-width:0;display:flex;flex-direction:column;padding:var(--pad);gap:var(--gap);overflow:hidden}
+.app-foot{
+  height:30px;flex:0 0 auto;display:flex;align-items:center;gap:14px;padding:0 14px;
+  background:var(--bar);border-top:1px solid var(--border);font-size:10.5px;color:var(--muted);
+}
+
+/* —— 按钮 —— */
+.btn{
+  height:30px;padding:0 13px;border-radius:var(--btnradius);font-size:12px;font-weight:600;
+  background:var(--primary);color:var(--oncolor);border:1px solid transparent;
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  transition:all .16s;white-space:nowrap;
+}
+.btn:hover{filter:brightness(1.1);box-shadow:0 4px 14px var(--primaryglow)}
+.btn:active{transform:translateY(1px)}
+.btn.ghost{background:transparent;border-color:var(--border);color:var(--fg);font-weight:500}
+.btn.ghost:hover{background:var(--rowhover);border-color:var(--primary);color:var(--primary);box-shadow:none}
+.btn.primary{background:var(--badgegrad)}
+.btn.sm{height:26px;padding:0 10px;font-size:11.5px}
+.btn.disabled{opacity:.45;pointer-events:none}
+.icon-btn{
+  width:28px;height:28px;border-radius:var(--btnradius);display:grid;place-items:center;
+  color:var(--muted);font-size:13px;transition:all .14s;
+}
+.icon-btn:hover{background:var(--rowhover);color:var(--fg)}
+
+/* —— 状态胶囊 —— */
+.st{
+  display:inline-flex;align-items:center;gap:5px;height:21px;padding:0 8px;border-radius:99px;
+  font-size:10.5px;font-weight:600;white-space:nowrap;
+}
+.st .dot{width:6px;height:6px;border-radius:50%;background:currentColor;box-shadow:0 0 6px currentColor}
+.st.ok{background:var(--okdim);color:var(--ok)}
+.st.warn{background:var(--warndim);color:var(--warn)}
+.st.ng{background:var(--ngdim);color:var(--ng)}
+.st.info{background:var(--primarydim);color:var(--primary)}
+.st.plain{background:var(--rowalt);color:var(--muted)}
+
+/* —— 卡片：容器不是装饰 ——
+   层次 = 底色差 + 1px 描边 + 顶缘 1px 高光；重阴影只留给浮层弹窗。
+   三段结构：.card-h 头部 / 卡身（直接写内容）/ .card-f 卡脚（负 margin 通栏贴底）。
+   一张卡只允许出现一个语义色（左缘条、关键数字、徽标三者只选一），否则页面必花。
+   卡套卡一律降级为 .card.inset（浅底、去描边、圆角小 4px），禁止双描边双圆角叠在一起。 */
+.card{
+  position:relative;background:var(--panel);border:1px solid var(--card-line);
+  border-radius:var(--card-r);padding:var(--card-pad);
+  box-shadow:inset 0 1px 0 var(--card-hi);
+}
+.card.col{display:flex;flex-direction:column;min-height:0;min-width:0}
+.card.pad0{padding:0;overflow:hidden}
+.card.hoverable{transition:border-color .16s,box-shadow .16s,transform .16s}
+.card.hoverable:hover{
+  border-color:var(--card-hover-border);transform:translateY(-1px);
+  box-shadow:inset 0 1px 0 var(--card-hi),var(--card-lift);
+}
+.card.sel{border-color:var(--primary);box-shadow:inset 0 1px 0 var(--card-hi),0 0 0 3px var(--primarydim)}
+/* 卡头卡脚在 flex 列卡里定高不参与压缩：卡内容再多也不许把标题压扁 */
+.card-h{display:flex;align-items:center;gap:8px;margin-bottom:10px;flex:0 0 auto}
+/* 通栏卡头：用于 .card.pad0 的分区卡（网格/表格/列表），和卡脚上下呼应 */
+.card-h.band{
+  margin:0;padding:8px var(--card-pad);
+  border-bottom:1px solid var(--sepline);background:var(--panel2);
+  border-radius:var(--card-r) var(--card-r) 0 0;
+}
+.card-h b{font-size:12.5px;font-weight:700}
+.card-h .sp{flex:1}
+.card-h .ci{
+  width:20px;height:20px;border-radius:6px;flex:0 0 auto;display:grid;place-items:center;
+  background:var(--primarydim);color:var(--primary);font-size:10.5px;font-style:normal;
+}
+.card-b{min-height:0}
+/* 卡脚：负 margin 抵消卡片内边距，铺满整宽并贴底；动作与汇总只放这里 */
+.card-f{
+  display:flex;align-items:center;gap:8px;
+  margin:var(--card-pad) calc(var(--card-pad) * -1) calc(var(--card-pad) * -1);
+  padding:8px var(--card-pad);border-top:1px solid var(--sepline);background:var(--panel2);
+  flex:0 0 auto;
+  border-radius:0 0 var(--card-r) var(--card-r);font-size:10.5px;color:var(--muted);
+}
+.card-f .sp{flex:1}
+.card.pad0 .card-f{margin:0;border-radius:0}
+/* 卡脚贴底：flex 列卡（.card.col）与等高语言库里的卡，卡脚永远压在底边，
+   上方的空白留在卡身而不是卡脚下面 —— 一排卡并排时底边才齐。 */
+.card.col > .card-f{margin-top:auto}
+
+/* —— 卡片语言变体库（按职责选，不按喜好选）——
+   同一页面最多同时出现 3 种卡片语言：容器/指标同族算一种，告警算一种，内嵌分区不算独立语言。
+   每个变体只动一个维度（边 / 顶线 / 密度 / 材质 / 大数字），颜色全部走 Token。 */
+.card.tight{padding:calc(var(--card-pad) - 4px)}
+.card.tight .card-h{margin-bottom:9px}
+.card.rail{border-left:3px solid var(--primary);padding-left:calc(var(--card-pad) - 2px)}
+.card.rail.ok{border-left-color:var(--ok)}
+.card.rail.warn{border-left-color:var(--warn)}
+.card.rail.ng{border-left-color:var(--ng)}
+.card.rail.ng .card-h b{color:var(--ng)}
+.card.top::before{
+  content:"";position:absolute;left:0;right:0;top:0;height:3px;
+  border-radius:var(--card-r) var(--card-r) 0 0;background:var(--badgegrad);
+}
+.card.top.ok::before{background:var(--ok)}
+.card.top.warn::before{background:var(--warn)}
+.card.top.ng::before{background:var(--ng)}
+/* 内嵌分区：卡内再分组只用它，浅底 + 去描边 + 小圆角 */
+.card.inset{
+  background:var(--card-well);border-color:transparent;border-radius:var(--card-r-sm);
+  box-shadow:none;padding:calc(var(--card-pad) - 4px) calc(var(--card-pad) - 2px);
+}
+/* 玻璃浮层：只给"压在内容之上"的浮层/抽屉，普通分块不用（模糊拖慢老工控机） */
+.card.glass{
+  background:var(--glass-bg);backdrop-filter:blur(12px) saturate(1.15);
+  border-color:var(--glass-line);
+}
+/* 主指标卡：一张页面只允许 1 张，用来回答"现在最要紧的那个数是多少" */
+.card.hero{
+  padding:calc(var(--card-pad) + 2px) calc(var(--card-pad) + 4px);
+  background:linear-gradient(160deg,var(--primarydim),transparent 62%),var(--panel);
+}
+.card.hero .h-l{font-size:10.5px;letter-spacing:.5px;color:var(--muted);font-weight:600;margin-bottom:8px}
+.card.hero .h-v{font-size:30px;font-weight:700;font-family:Consolas,monospace;line-height:1.12;letter-spacing:-.5px;font-variant-numeric:tabular-nums}
+.card.hero .h-u{font-size:12px;font-weight:500;color:var(--muted);margin-left:4px;font-family:inherit;letter-spacing:0}
+/* 折叠组卡：设置类页面的分组容器，组头常驻、组身可折叠 */
+.card.fold{padding:0;overflow:hidden}
+.card.fold .f-h{display:flex;align-items:center;gap:8px;padding:11px var(--card-pad);background:var(--panel2);border-bottom:1px solid var(--sepline);font-size:11.5px;font-weight:700}
+.card.fold .f-h .sp{flex:1}
+.card.fold .f-b{padding:12px var(--card-pad)}
+/* 卡片头部第二种排法：小标签在上、大标题在下（看板/指标卡用，别和普通头混用） */
+.card-h.stack{display:block;margin-bottom:10px}
+.card-h.stack .eyebrow{font-size:9.5px;letter-spacing:.6px;color:var(--muted);font-weight:600;text-transform:uppercase}
+.card-h.stack b{display:block;font-size:14px;margin-top:3px;letter-spacing:0}
+
+/* —— 卡内行（列表卡专用）：一行只放 主文 + 一个右对齐的值 —— */
+/* 行列表：行高 30px、左右内边距 = --card-pad，与通栏卡头/卡脚同一左缘。 */
+.rows{display:flex;flex-direction:column;min-height:0}
+.rows .r{display:flex;align-items:center;gap:8px;height:30px;padding:0 var(--card-pad);border-bottom:1px solid var(--sepline);font-size:11.5px;transition:background .14s}
+.rows .r:last-child{border-bottom:none}
+.rows .r:hover{background:var(--rowhover)}
+.rows .r .ri{width:16px;flex:0 0 auto;font-family:Consolas,monospace;font-size:9.5px;color:var(--muted);text-align:right}
+.rows .r .rm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rows .r .rv{font-family:Consolas,monospace;font-size:10.5px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+
+.tile-grid{display:grid;grid-template-columns:1fr 1fr;gap:var(--gap);flex:1;min-height:0}
+.cam-tile{
+  background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);
+  display:flex;flex-direction:column;overflow:hidden;min-height:0;
+}
+.cam-h{display:flex;align-items:center;gap:7px;padding:8px 11px;border-bottom:1px solid var(--border);background:var(--panel2)}
+.cam-h b{font-size:11.5px;font-weight:600}
+.cam-h .sp{flex:1}
+.cam-img{
+  flex:1;min-height:70px;position:relative;background:#060b16;
+  background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);
+  background-size:18px 18px;display:grid;place-items:center;
+}
+html[data-scheme="light"] .cam-img{background:#e9eef8}
+.cam-img .ph{font-size:10.5px;color:var(--muted);opacity:.8;font-family:Consolas,monospace}
+/* 炫点示范：图像区一条极淡的扫描光带（工业视觉的经典视觉语言）。
+   只用主色 10% 透明度、4 秒一轮、四块错峰，不干扰读数；受动效总闸控制。 */
+.cam-img::after{
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(180deg,transparent 0%,var(--primarydim) 46%,transparent 92%);
+  transform:translateY(-100%);animation:sScan 4.2s linear infinite;
+}
+.cam-tile:nth-child(2) .cam-img::after{animation-delay:1.05s}
+.cam-tile:nth-child(3) .cam-img::after{animation-delay:2.1s}
+.cam-tile:nth-child(4) .cam-img::after{animation-delay:3.15s}
+.cam-foot{display:flex;align-items:center;gap:8px;padding:6px 11px;font-size:10.5px;color:var(--muted);border-top:1px solid var(--border)}
+.cam-foot .sp{flex:1}
+
+/* —— 表格 —— */
+.tbl{width:100%;border-collapse:collapse;font-size:11.5px}
+.tbl th{
+  text-align:left;padding:7px 10px;background:var(--theadbg);color:var(--theadfg);
+  font-weight:600;font-size:10.5px;letter-spacing:.3px;border-bottom:1px solid var(--border);
+  white-space:nowrap;
+}
+.tbl td{padding:7px 10px;border-bottom:1px solid var(--sepline);color:var(--fg)}
+.tbl tbody tr:nth-child(even) td{background:var(--rowalt)}
+.tbl tbody tr:hover td{background:var(--rowhover)}
+.tbl .num{font-family:Consolas,monospace;text-align:right}
+.tbl .mono{font-family:Consolas,monospace;font-size:10.5px;color:var(--muted)}
+/* 行操作减法：默认低对比，悬停才提亮，避免每行都在抢注意力 */
+.tbl .rowmore{width:22px;height:22px;font-size:14px;opacity:.4}
+.tbl tr:hover .rowmore{opacity:1}
+
+/* —— 表单 —— */
+.formrow{display:flex;align-items:center;gap:8px;margin-bottom:9px}
+.formrow > label{width:86px;flex:0 0 auto;font-size:11.5px;color:var(--muted);text-align:right}
+.tin{
+  height:28px;flex:1;min-width:0;display:flex;align-items:center;padding:0 9px;
+  background:var(--input);border:1px solid var(--border);border-radius:var(--btnradius);
+  font-size:11.5px;color:var(--fg);overflow:hidden;
+}
+.tin.wfull{flex:1}
+.tin .ph{color:var(--muted);opacity:.75}
+.tin.disabled{opacity:.55}
+.sel{position:relative}
+.sel::after{content:"▾";position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:9px;color:var(--muted);pointer-events:none}
+.chk{width:14px;height:14px;border-radius:4px;border:1.5px solid var(--border);display:inline-grid;place-items:center;font-size:9px;color:transparent}
+.chk.on{background:var(--primary);border-color:var(--primary);color:#fff}
+.switch{width:32px;height:18px;border-radius:99px;background:var(--border);position:relative;flex:0 0 auto}
+.switch::after{content:"";position:absolute;width:12px;height:12px;border-radius:50%;background:#fff;top:3px;left:3px;transition:all .18s}
+.switch.on{background:var(--primary)}
+.switch.on::after{left:17px}
+
+/* —— KPI：一卡一个数，数字永远比标签大三档 —— */
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--card-gap)}
+.kpi{
+  position:relative;background:var(--panel);border:1px solid var(--card-line);
+  border-radius:var(--card-r);padding:10px 12px;
+  box-shadow:inset 0 1px 0 var(--card-hi);
+}
+.kpi .k-l{font-size:10.5px;color:var(--muted);margin-bottom:4px;letter-spacing:.2px}
+.kpi .k-v{
+  font-size:22px;font-weight:700;font-family:Consolas,monospace;line-height:1.05;
+  letter-spacing:-.3px;font-variant-numeric:tabular-nums;
+}
+.kpi .k-u{font-size:11px;font-weight:500;color:var(--muted);margin-left:3px;font-family:inherit;letter-spacing:0}
+.kpi .k-d{font-size:9.5px;margin-top:4px;font-family:Consolas,monospace;color:var(--muted)}
+.kpi .k-d.up{color:var(--ok)}
+.kpi .k-d.down{color:var(--ng)}
+.kpi.ok .k-v{color:var(--ok)}
+.kpi.ng .k-v{color:var(--ng)}
+.kpi.warn .k-v{color:var(--warn)}
+/* 左缘强调条：一屏最多两张，否则哪张都不显眼 */
+.kpi.accent{border-left:3px solid var(--primary);padding-left:10px}
+.kpi.accent.ok{border-left-color:var(--ok)}
+.kpi.accent.ng{border-left-color:var(--ng)}
+.bar{height:6px;border-radius:99px;background:var(--rowalt);overflow:hidden}
+.bar > i{display:block;height:100%;border-radius:99px;background:var(--badgegrad)}
+
+/* —— 日志 —— */
+.logbox{
+  height:132px;flex:0 0 auto;background:var(--panel);border:1px solid var(--border);
+  border-radius:var(--radius);overflow:hidden;display:flex;flex-direction:column;
+}
+.log-h{display:flex;align-items:center;gap:8px;padding:6px 11px;border-bottom:1px solid var(--border);background:var(--panel2);font-size:11px;font-weight:600}
+.log-h .sp{flex:1}
+.log-body{flex:1;overflow:hidden;padding:7px 11px;font-family:Consolas,monospace;font-size:10.5px;line-height:1.75;color:var(--muted)}
+.log-body .ok{color:var(--ok)}
+.log-body .warn{color:var(--warn)}
+.log-body .ng{color:var(--ng)}
+.log-body .t{color:#5c6f88;margin-right:7px}
+
+/* —— 弹窗（页面内预览用，与外壳 modal-layer 同构） —— */
+.dlg{
+  background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);
+  box-shadow:var(--shadow);overflow:hidden;width:var(--dw,560px);max-width:100%;
+  display:flex;flex-direction:column;color:var(--fg);
+}
+.dlg-title{
+  height:34px;flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:0 10px 0 13px;
+  background:var(--titlegrad);color:#fff;font-size:12.5px;font-weight:700;letter-spacing:.3px;
+}
+.dlg-title .ic{width:18px;height:18px;border-radius:5px;background:rgba(255,255,255,.22);display:grid;place-items:center;font-size:10px;flex:0 0 auto}
+.dlg-title .sub{font-weight:400;font-size:10.5px;opacity:.85;margin-left:2px}
+.dlg-title .winbtns{margin-left:auto;display:flex;gap:1px}
+.dlg-title .winbtns i{width:24px;height:20px;border-radius:5px;display:grid;place-items:center;font-style:normal;font-size:10.5px;cursor:pointer}
+.dlg-title .winbtns i:hover{background:rgba(255,255,255,.18)}
+.dlg-title .winbtns i.cl:hover{background:#e5484d}
+.dlg-body{flex:1;padding:14px 16px 10px;position:relative}
+.dlg-foot{
+  flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:10px 16px;
+  border-top:1px solid var(--border);background:var(--panel2);
+}
+.dlg-foot .sp{flex:1}
+.footnote{font-size:10.5px;color:var(--muted)}
+.stline{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:var(--ok)}
+.stline .dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+.stline.plain{color:var(--muted)}
+
+/* —— 空状态 / 加载 —— */
+.empty{
+  flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:8px;color:var(--muted);font-size:12px;text-align:center;padding:20px;
+}
+.empty .big{font-size:26px;opacity:.5}
+.spinner{
+  width:22px;height:22px;border-radius:50%;border:2.5px solid var(--border);
+  border-top-color:var(--primary);animation:sSpin .8s linear infinite;
+}
+.skel{height:11px;border-radius:5px;background:linear-gradient(90deg,var(--rowalt),var(--rowhover),var(--rowalt));background-size:200% 100%;animation:sShimmer 1.2s linear infinite}
+
+/* —— 工具类 —— */
+.row{display:flex;align-items:center;gap:8px}
+.col{display:flex;flex-direction:column;gap:8px}
+.sp{flex:1}
+.mono{font-family:Consolas,monospace}
+.muted{color:var(--muted)}
+.tiny{font-size:10.5px}
+.hr{height:1px;background:var(--sepline);margin:10px 0}
+.scroll{overflow:auto;min-height:0}
+
+/* ==========================================================================
+   4. 动效
+   ========================================================================== */
+@keyframes sPageIn{from{opacity:0;transform:translateY(12px) scale(.994)}to{opacity:1;transform:none}}
+@keyframes sDlgIn{from{opacity:0;transform:translateY(14px) scale(.96)}to{opacity:1;transform:none}}
+@keyframes sFade{from{opacity:0}to{opacity:1}}
+@keyframes sSpin{to{transform:rotate(360deg)}}
+@keyframes sShimmer{from{background-position:200% 0}to{background-position:-200% 0}}
+@keyframes sRowIn{from{opacity:0;transform:translateX(-7px)}to{opacity:1;transform:none}}
+@keyframes sScan{from{transform:translateY(-100%)}to{transform:translateY(100%)}}
+@keyframes sPulse{0%,100%{box-shadow:0 0 0 0 var(--primaryglow)}50%{box-shadow:0 0 0 6px transparent}}
+html[data-motion="off"] *,
+html[data-motion="off"] *::before,
+html[data-motion="off"] *::after{animation:none!important;transition:none!important}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+}
+
+/* ==========================================================================
+   5. 弹窗层（真实覆盖在舞台上方，带遮罩与缩放进场）
+   ========================================================================== */
+.modal-layer{
+  position:fixed;inset:0;z-index:200;display:none;align-items:center;justify-content:center;
+  padding:26px;background:rgba(4,8,14,.62);backdrop-filter:blur(3px);overflow:auto;
+}
+.modal-layer.open{display:flex;animation:sFade .18s ease}
+.modal-layer.open .dlg{animation:sDlgIn .26s cubic-bezier(.2,.9,.25,1.08)}
+.modal-layer .dlg{--dw:560px;max-width:min(96vw,1000px);max-height:92vh}
+
+/* ==========================================================================
+   6. 总览视图：所有页面/弹窗同屏缩略（面面俱到的验收页）
+   ========================================================================== */
+.view{display:none;flex:1;min-height:0;overflow:auto;padding:20px}
+.view.on{display:block;animation:sFade .22s ease}
+.ov-sec{margin-bottom:26px}
+.ov-sec-h{display:flex;align-items:center;gap:9px;margin-bottom:12px}
+.ov-sec-h b{font-size:14px;color:#e9f1fb}
+.ov-sec-h .n{font-size:11px;color:#5f7188;font-family:Consolas,monospace}
+.ov-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:18px;align-items:start}
+.ov-card{background:#0d131c;border:1px solid #1b2432;border-radius:10px;overflow:hidden;cursor:pointer;transition:all .18s}
+.ov-card:hover{border-color:#3e8bff;transform:translateY(-2px);box-shadow:0 10px 26px rgba(62,139,255,.16)}
+.ov-head{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid #171f2b}
+.ov-head b{font-size:12px;color:#dbe7f5}
+.ov-head .sz{margin-left:auto;font-size:9.5px;color:#5f7188;font-family:Consolas,monospace}
+.ov-frame{overflow:hidden;background:#070b11;display:flex;align-items:flex-start;justify-content:center;padding:8px}
+.ov-inner{flex:0 0 auto;pointer-events:none;transform-origin:top center}
+.ov-inner .page{display:block!important;animation:none!important}
+.ov-foot{display:flex;gap:5px;padding:7px 10px;border-top:1px solid #171f2b;flex-wrap:wrap}
+.ov-tag{font-size:9.5px;padding:1px 7px;border-radius:99px;background:#131c28;border:1px solid #1f2b3a;color:#8fa3ba;font-family:Consolas,monospace}
+
+/* ==========================================================================
+   7. 流程视图：页面跳转关系图（SVG 连线自动生成）
+   ========================================================================== */
+#view-flow{position:relative;overflow:auto}
+.flow-wrap{position:relative;min-width:100%;min-height:600px;padding:10px}
+.flow-legend{display:flex;gap:16px;align-items:center;padding:4px 2px 14px;font-size:11px;color:#7f92a9;flex-wrap:wrap}
+.flow-legend i{display:inline-block;width:22px;height:2px;background:#3e8bff;vertical-align:middle;margin-right:6px;border-radius:2px}
+.flow-legend i.dash{background:repeating-linear-gradient(90deg,#c084fc 0 5px,transparent 5px 9px)}
+.fl-col-h{
+  position:absolute;font-size:10.5px;letter-spacing:.8px;color:#5f7188;font-weight:700;
+  text-transform:uppercase;white-space:nowrap;
+}
+.fl-node{
+  position:absolute;width:196px;padding:9px 11px;border-radius:8px;cursor:pointer;
+  background:#0f1722;border:1px solid #243146;transition:all .16s;
+}
+.fl-node:hover{border-color:#3e8bff;box-shadow:0 6px 18px rgba(62,139,255,.18)}
+.fl-node b{display:block;font-size:12px;color:#dbe7f5;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fl-node span{display:block;font-size:9.5px;color:#5f7188;font-family:Consolas,monospace;margin-top:3px}
+.fl-node.is-dlg{border-style:dashed;border-color:#3b2a52}
+.fl-node.is-dlg b{color:#e2c7ff}
+.fl-node.on{border-color:#3e8bff;box-shadow:0 0 0 3px rgba(62,139,255,.16)}
+.flow-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+
+/* ==========================================================================
+   8. 规范视图：Token 表 + 组件样本 + 动效样本
+   ========================================================================== */
+.sp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px;align-items:start;color:var(--fg)}
+.sp-card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px;color:var(--fg)}
+.sp-card h4{font-size:12px;color:var(--fg);margin-bottom:11px;letter-spacing:.4px}
+.tok{display:grid;grid-template-columns:auto 1fr auto;gap:7px 10px;align-items:center;font-size:11px}
+.tok .k{color:var(--muted);font-family:Consolas,monospace}
+.tok .sw{width:26px;height:14px;border-radius:4px;border:1px solid var(--border)}
+.tok .v{color:var(--muted);font-family:Consolas,monospace;font-size:10px;text-align:right;opacity:.85}
+.sp-demo{display:flex;flex-wrap:wrap;gap:9px;align-items:center}
+.sp-note{font-size:11px;color:var(--muted);line-height:1.8;margin-top:10px}
+/* 落地映射卡：目标栈高亮，另一栈淡化但仍在，方便对照两套实现 */
+.sp-card.is-target{border-color:var(--primary);box-shadow:0 0 0 3px var(--primarydim)}
+.stack-badge{
+  display:none;font-size:9.5px;padding:1px 7px;border-radius:99px;margin-left:6px;
+  background:var(--primarydim);color:var(--primary);font-weight:700;vertical-align:middle;
+  letter-spacing:0;
+}
+.sp-card.is-target .stack-badge{display:inline-block}
+.map{display:flex;flex-direction:column;gap:7px;margin-top:2px}
+.map-i{display:grid;grid-template-columns:78px minmax(0,1fr);gap:9px;align-items:start;font-size:10.5px;line-height:1.5}
+.map-i .k{color:var(--muted);font-family:Consolas,monospace;white-space:nowrap}
+.map-i .v{font-family:Consolas,monospace;color:var(--fg);word-break:break-word}
+.map-i .v em{color:var(--primary);font-style:normal;font-weight:700}
+.sp-card:not(.is-target) .map-i .v{opacity:.78}
+
+/* —— 卡片规范区（占满规范视图整行） ——
+   .sp-wide 是 grid item 的整行跨列；语言库本身不加外框，
+   否则"在卡里展示卡"就成了自己规范里明令禁止的卡套卡。 */
+.sp-wide{grid-column:1/-1}
+.sb-tag{
+  display:inline-block;margin-left:8px;padding:1px 7px;border-radius:99px;
+  background:var(--primarydim);color:var(--primary);font-size:9.5px;font-weight:700;
+  letter-spacing:.3px;vertical-align:1px;
+}
+.cs-grid{display:grid;grid-template-columns:minmax(300px,1.05fr) minmax(240px,.95fr);gap:18px;align-items:start}
+.cs-sub{font-size:10.5px;color:var(--muted);font-weight:600;letter-spacing:.5px;margin-bottom:9px}
+.anat{background:var(--bg);border:1px dashed var(--border);border-radius:calc(var(--card-r) + 8px);padding:calc(var(--card-pad) + 6px)}
+.anat .card{margin:0}
+.cs-notes{display:flex;flex-direction:column;gap:7px;margin-top:12px}
+.cs-note{display:flex;gap:7px;font-size:10.5px;line-height:1.62;color:var(--muted)}
+.cs-note b{
+  width:15px;height:15px;border-radius:50%;flex:0 0 auto;margin-top:1px;
+  background:var(--primarydim);color:var(--primary);display:grid;place-items:center;font-size:9px;
+}
+.cs-note i{font-style:normal;color:var(--fg);font-family:Consolas,monospace}
+.cs-kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 12px;font-size:10.5px;align-items:start}
+.cs-kv .k{color:var(--muted);font-family:Consolas,monospace;white-space:nowrap}
+.cs-kv .v{font-family:Consolas,monospace;color:var(--fg);word-break:break-word}
+.cs-state-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.cs-state{display:flex;flex-direction:column;gap:5px;min-width:0}
+.cs-state > span{font-size:9.5px;color:var(--muted);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cs-state .card{transition:none;padding:0 12px;min-width:0;height:44px;display:flex;align-items:center}
+.cs-sample-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(228px,1fr));gap:var(--card-gap);align-items:stretch}
+.cs-sample-grid > .card{min-height:0;min-width:0}
+/* 语言库整列也要 flex，卡脚才能用 margin-top:auto 贴底 */
+.cs-sample-grid > .col{display:flex;flex-direction:column;min-width:0}
+@media (max-width:1100px){
+  .cs-grid{grid-template-columns:1fr}
+}
+
+/* ==========================================================================
+   9. 打印：一键导出 PDF（隐藏外壳，逐页展开）
+   ========================================================================== */
+@media print{
+  @page{size:A4 landscape;margin:8mm}
+  body{overflow:visible;background:#fff}
+  .studio{display:block}
+  .tb,.sb,.insp,.stagebar,.view,.modal-layer{display:none!important}
+  .stagewrap{display:block;background:#fff}
+  .stage{display:block;overflow:visible;padding:0;background:none}
+  .page{display:block!important;zoom:.62;margin:0 auto 10mm;box-shadow:none;break-inside:avoid}
+  .page::after{content:attr(data-title);display:block;position:relative;top:6px;font-size:9pt;color:#666;text-align:center}
+}
+
+/* ==========================================================================
+   10. 窄屏兜底：笔记本 1366 下把右栏收窄，保证舞台可用
+   ========================================================================== */
+@media (max-width:1420px){
+  .studio{grid-template-columns:212px minmax(0,1fr) 250px}
+  .insp-scroll{padding:12px}
+}
+@media (max-width:1180px){
+  .studio{grid-template-columns:190px minmax(0,1fr)}
+  .insp{display:none}
+}
+
+/* ==========================================================================
+   7. 业务界面补充控件
+   ----------------------------------------------------------------------------
+   只服务本项目的真实界面语汇：72 工位网格、策略拓扑画布、IO 点动盘、
+   端口映射示意、页内参数/权限/步骤清单。全部走 Token（颜色/圆角/间距），
+   换方案与明暗时随页面自动切换，禁止写死色值。
+   ========================================================================== */
+
+/* —— 72 工位网格：8 × 9 一屏铺满，不滚动 ——
+   每格固定三行信息（编号 / SN / 压力+时间），左缘 3px 状态条 + 右上状态点。
+   用 grid 三行两列排版而不是绝对定位时间：压力与时间各占自己的列，
+   数字变长（-10.5 kPa / 08:00:00）也不会互相压字。
+   字号偏小是刻意的：1440 宽下 8 列每格约 140px，优先保证 SN 完整。 */
+.wgrid{
+  flex:1;min-height:0;display:grid;
+  grid-template-columns:repeat(8,minmax(0,1fr));
+  grid-auto-rows:minmax(0,1fr);
+  gap:4px;padding:7px;overflow:hidden;
+}
+.wcell{
+  position:relative;display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  grid-template-rows:auto minmax(0,1fr) auto;
+  align-content:center;gap:2px 6px;min-width:0;
+  padding:5px 8px 6px 10px;background:var(--panel);
+  border:1px solid var(--card-line);border-radius:var(--card-r-xs);overflow:hidden;
+  box-shadow:inset 0 1px 0 var(--card-hi);
+  transition:border-color .14s,background .14s;
+}
+.wcell:hover{border-color:var(--card-hover-border)}
+/* 选中台：底色染主色 + 主色边 + 外圈 2px 实环 —— 只换描边的话，
+   和"老化中"的蓝色左条几乎看不出区别（选中是"我在看它"，不是状态）。 */
+.wcell.sel{
+  background:linear-gradient(180deg,var(--primarydim),transparent 72%),var(--panel);
+  border-color:var(--primary);box-shadow:0 0 0 2px var(--primary);
+}
+.wcell .wn{
+  grid-column:1;grid-row:1;font-style:normal;font-size:9px;line-height:1.2;
+  color:var(--muted);font-family:Consolas,monospace;font-variant-numeric:tabular-nums;
+}
+.wcell .wsn{
+  grid-column:1/-1;grid-row:2;align-self:center;
+  font-size:11px;font-weight:700;line-height:1.3;
+  font-family:Consolas,monospace;font-variant-numeric:tabular-nums;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.wcell .wp{
+  grid-column:1;grid-row:3;font-size:9.5px;line-height:1.2;color:var(--muted);
+  font-family:Consolas,monospace;font-variant-numeric:tabular-nums;white-space:nowrap;
+}
+.wcell .wt{
+  grid-column:2;grid-row:3;font-size:9px;line-height:1.2;color:var(--muted);
+  font-family:Consolas,monospace;font-variant-numeric:tabular-nums;white-space:nowrap;
+}
+/* 左缘状态条：贴左边、四角只圆左侧，颜色即状态 */
+.wcell .wbar{
+  position:absolute;left:0;top:0;bottom:0;width:3px;
+  border-radius:var(--card-r-xs) 0 0 var(--card-r-xs);background:var(--card-line);
+}
+/* 右上状态点：所有台共用一个点，只有报警才呼吸（一屏最多 1~2 个在动） */
+.wcell::after{
+  content:"";position:absolute;right:7px;top:7px;width:5px;height:5px;border-radius:50%;
+  background:var(--card-line);
+}
+.wcell.aging .wbar{background:var(--primary)}
+.wcell.aging::after{background:var(--primary)}
+.wcell.aging .wp{color:var(--fg)}
+.wcell.vac .wbar,.wcell.vac::after{background:var(--primary2)}
+.wcell.done .wbar,.wcell.done::after{background:var(--ok)}
+.wcell.done .wt{color:var(--ok)}
+/* 报警台：淡红渐变底 + 红条红点 + 压力标红（唯一带底的台，一屏只该有 1~2 个） */
+.wcell.alarm{
+  background:linear-gradient(180deg,var(--ngdim),transparent 72%),var(--panel);
+  border-color:var(--ng);
+}
+.wcell.alarm .wbar{background:var(--ng)}
+.wcell.alarm .wp{color:var(--ng);font-weight:700}
+.wcell.alarm::after{
+  background:var(--ng);box-shadow:0 0 6px var(--ng);
+  animation:sDotPulse 1.5s ease-in-out infinite;
+}
+/* 离线台：虚线边 + 橙条（不是"没数据"，是"连不上"，必须能一眼区分） */
+.wcell.offline{border-style:dashed}
+.wcell.offline .wbar,.wcell.offline::after{background:var(--warn)}
+.wcell.offline .wp{color:var(--warn)}
+/* 空闲台：只弱化文字，不整卡降透明度 —— 否则整屏发灰、反而看不出哪些台在跑 */
+.wcell.idle .wsn{color:var(--muted);font-weight:500}
+.wcell.idle .wp,.wcell.idle .wt{opacity:.55}
+@keyframes sDotPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.28;transform:scale(.7)}}
+
+/* —— 工位网格图例 —— */
+.legend{display:inline-flex;align-items:center;gap:4px;font-size:9.5px;color:var(--muted);white-space:nowrap}
+.legend .lg{width:6px;height:6px;border-radius:2px;background:var(--muted);flex:0 0 auto}
+.legend .lg.aging{background:var(--primary)}
+.legend .lg.vac{background:var(--primary2)}
+.legend .lg.done{background:var(--ok)}
+.legend .lg.alarm{background:var(--ng)}
+.legend .lg.idle{background:var(--border)}
+.legend .lg.sel{background:transparent;border:1.5px solid var(--primary);box-shadow:0 0 0 1.5px var(--primarydim)}
+
+/* —— 主界面右栏（主指标 / 监视 / 操作 / 日志） ——
+   右栏是固定宽度的纵向 flex：卡片默认不许被压扁（flex-shrink:0），
+   只有标了 .grow 的操作卡吃剩余高度，否则卡片一多就互相挤成一条。 */
+.wside{width:272px;flex:0 0 auto;display:flex;flex-direction:column;gap:10px;min-height:0}
+.wside > .card{flex:0 0 auto}
+.wside > .card.grow{flex:1 1 auto;min-height:0}
+/* 操作卡吃剩余高度时，按钮等分填满：触摸屏上更好点，也避免卡内留一条空带 */
+.wside .btn{flex:1 1 auto;min-height:26px}
+.bigstat{display:flex;align-items:baseline;gap:6px;margin-top:2px;font-size:30px;font-weight:800;line-height:1.25;font-family:Consolas,monospace}
+.bigstat span{font-size:10px;font-weight:500;color:var(--muted);font-family:inherit}
+.minilog{flex:1;min-height:0;overflow:hidden;margin-top:5px;font-size:9.5px;line-height:1.85;color:var(--muted);font-family:Consolas,monospace}
+.minilog .t{color:var(--muted);opacity:.7;margin-right:5px}
+.minilog .ok{color:var(--ok)}
+.minilog .warn{color:var(--warn)}
+.minilog .ng{color:var(--ng)}
+/* 窗口三按钮：纯装饰 span，不占业务按钮预算 */
+.winbtn{width:26px;height:22px;flex:0 0 auto;display:grid;place-items:center;border-radius:4px;font-size:10.5px;color:var(--muted);cursor:default}
+.winbtn.cl:hover{background:var(--ng);color:#fff}
+
+/* —— 页内清单：状态键值 / 可选列表 / 权限 / 步骤 —— */
+.statgrid{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 10px;align-items:baseline;font-size:11px}
+.statgrid span{font-size:10.5px;color:var(--muted)}
+.statgrid b{font-weight:600;text-align:right}
+
+.listrow{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;
+  gap:2px 8px;padding:8px 12px;border-bottom:1px solid var(--sepline);
+  border-left:2px solid transparent;cursor:pointer;transition:background .14s;
+}
+.listrow b{grid-column:1;min-width:0;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.listrow span{grid-column:1;min-width:0;font-size:10px;color:var(--muted);font-family:Consolas,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.listrow .st{grid-column:2;grid-row:1 / span 2;align-self:center}
+.listrow:hover{background:var(--rowhover)}
+.listrow.on{background:var(--primarydim);border-left-color:var(--primary)}
+
+.permrow{display:grid;grid-template-columns:58px minmax(0,1fr) auto;gap:9px;align-items:center;padding:8px 0;border-bottom:1px solid var(--sepline)}
+.permrow b{font-size:11.5px}
+.permrow span{font-size:10.5px;color:var(--muted);line-height:1.6}
+.permrow .st{justify-self:end}
+
+.steps{display:flex;flex-direction:column;gap:11px}
+.steps > div{display:grid;grid-template-columns:22px minmax(0,1fr);grid-template-rows:auto auto;gap:1px 9px}
+.steps i{
+  grid-row:1 / span 2;width:22px;height:22px;margin-top:1px;border-radius:50%;
+  background:var(--primarydim);color:var(--primary);
+  font-style:normal;font-size:10.5px;font-weight:700;display:grid;place-items:center;
+}
+.steps b{font-size:12px;font-weight:600}
+.steps span{font-size:10.5px;color:var(--muted);line-height:1.65}
+
+/* —— 工艺策略：固定拓扑画布 + 右侧参数面板 ——
+   节点与连线共用同一个 860×620 坐标系（left/top 与 SVG 的 x/y 一一对应），
+   改节点坐标时必须同步改 SVG path，否则线头会离开节点边缘。 */
+.flowcanvas{
+  position:relative;flex:1;min-width:0;overflow:hidden;background:var(--bg);
+  background-image:radial-gradient(var(--grid) 1px,transparent 1px);background-size:20px 20px;
+}
+.flowlines{position:absolute;left:0;top:0;width:860px;height:620px;pointer-events:none}
+.flowlines .fl{fill:none;stroke:var(--primary);stroke-width:1.4;stroke-linecap:round;opacity:.45}
+.flowlines .fl.dash{stroke:var(--ng);stroke-dasharray:5 5;opacity:.55}
+.fnode{
+  position:absolute;width:150px;min-height:60px;display:flex;flex-direction:column;justify-content:center;gap:2px;
+  padding:7px 10px;background:var(--panel);border:1px solid var(--border);
+  border-radius:calc(var(--radius) - 2px);
+}
+.fnode b{font-size:11.5px;font-weight:600;line-height:1.35}
+.fnode span{font-size:9px;line-height:1.3;color:var(--muted);font-family:Consolas,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fnode.on{border-color:var(--primary);background:var(--primarydim)}
+.fnode.on b{color:var(--primary)}
+.fnode.alarm{border-color:var(--ng);background:var(--ngdim)}
+.fnode.alarm b{color:var(--ng)}
+.fnode.mes{border-style:dashed;background:var(--panel2)}
+.canvas-hint{
+  position:absolute;left:16px;bottom:12px;max-width:calc(100% - 32px);
+  padding:5px 11px;border:1px solid var(--border);border-radius:99px;background:var(--panel);
+  font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+
+.policy-side{
+  width:330px;flex:0 0 auto;display:flex;flex-direction:column;min-height:0;
+  padding:12px;background:var(--panel);border-left:1px solid var(--border);
+}
+/* .tin 的 flex:1 是给横向表单行用的；右栏是纵向 flex，直接复用会被拉成一大块空白。
+   这里只保留“横向铺满”，高度回归 28px。 */
+.policy-side .tin{flex:0 0 auto;width:100%}
+.panelscroll{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:2px;margin-top:6px}
+.pv{display:flex;align-items:center;gap:8px;padding:5px 7px;border-radius:calc(var(--btnradius) - 1px);font-size:11px}
+.pv:nth-child(even){background:var(--rowalt)}
+.pv span{flex:1;min-width:0;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pv b{font-size:11px;font-weight:600;white-space:nowrap}
+.advrow{
+  display:flex;align-items:center;margin-top:5px;padding:7px 8px;
+  border:1px dashed var(--border);border-radius:calc(var(--btnradius) - 1px);
+  font-size:11px;color:var(--muted);
+}
+.advrow span{margin-left:auto;font-size:14px;line-height:1}
+
+/* —— 通讯测试：IO 点动盘 —— */
+.iogrid{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px;margin-top:8px}
+/* 点动盘吃掉卡片剩余高度：72 个点位按 9 行等分铺满，避免下方留一大块空白 */
+.card > .iogrid{flex:1;min-height:0;grid-auto-rows:minmax(34px,1fr)}
+.card > .iogrid > .iod{height:auto}
+.iod{
+  height:34px;display:grid;place-items:center;cursor:pointer;transition:all .15s;
+  border:1px solid var(--border);border-radius:calc(var(--btnradius) - 2px);
+  background:var(--panel2);font-size:11px;color:var(--muted);font-family:Consolas,monospace;
+}
+.iod:hover{border-color:var(--primary);color:var(--primary)}
+.iod.on{background:var(--okdim);border-color:var(--ok);color:var(--ok);font-weight:700}
+.iod.off{opacity:.55}
+.iod.sm{width:26px;height:26px;flex:0 0 auto;font-size:10px}
+
+/* —— 端口映射示意：源列 → 连线 → 目标列 ——
+   SVG 与两列共用同一垂直坐标：标题 18 + 节点 28 + 间距 6，
+   第一节点中心固定 46、其后每格 34；改节点高度必须同步改 path 的 y。 */
+.mapcanvas{
+  display:grid;grid-template-columns:minmax(0,1fr) 260px minmax(0,1fr);align-items:start;
+  padding:8px 10px;min-height:240px;background:var(--panel2);
+  border:1px solid var(--border);border-radius:var(--radius);
+}
+.mapcol{display:flex;flex-direction:column;gap:6px;min-width:0}
+.mapt{height:18px;line-height:18px;font-size:9.5px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;color:var(--muted)}
+.mapnode{
+  height:28px;display:flex;align-items:center;padding:0 9px;
+  border:1px solid var(--border);border-radius:calc(var(--btnradius) - 2px);
+  background:var(--panel);font-size:10.5px;font-family:Consolas,monospace;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.mapnode.on{border-color:var(--primary);background:var(--primarydim);color:var(--primary);font-weight:600}
+.mapnode.tgt{border-color:var(--ok);background:var(--okdim);color:var(--ok);font-weight:600}
+.mapnode.dim{border-style:dashed;background:transparent;color:var(--muted);justify-content:center}
+.mapedge{width:260px;height:240px;display:block}
+.mapedge .me{fill:none;stroke:var(--primary);stroke-width:1.4;stroke-linecap:round;opacity:.55}
+
+/* —— 弹窗内的指标卡（送风机测试）—— */
+.k-l{font-size:10.5px;color:var(--muted);margin-bottom:4px}
+.k-v{font-size:20px;font-weight:700;line-height:1.15;font-family:Consolas,monospace}
+
+/* —— 危险操作按钮：红描边，不抢主色的位置 —— */
+.btn.danger{background:transparent;border-color:var(--ng);color:var(--ng);font-weight:600}
+.btn.danger:hover{background:var(--ngdim);box-shadow:none;filter:none}
+
+/* —— 表格/列表滚动区在 flex 列里必须吃满剩余高度，否则底部分页被顶出 —— */
+.scroll{flex:1;min-height:0}
+
+</style>
+</head>
+<body>
+<div class="studio">
+
+  <!-- ======================== 顶栏 ======================== -->
+  <header class="tb">
+    <div class="tb-brand">
+      <div class="tb-logo">◆</div>
+      <div class="tb-name">烧屏测试控制中心</div>
+      <div class="tb-sub">UI 设计稿</div>
+    </div>
+    <div class="tb-sep"></div>
+
+    <div class="tb-group" id="viewbtns">
+      <button data-view="stage" class="on">舞台</button>
+      <button data-view="overview">总览</button>
+      <button data-view="flow">跳转图</button>
+      <button data-view="spec">规范</button>
+    </div>
+
+    <div class="tb-sp"></div>
+    <span class="tb-label">方案</span>
+    <div class="tb-group" id="varbtns">
+      <button class="tb-varbtn on" data-variant="a" title="A 深夜中控">A</button>
+      <button class="tb-varbtn" data-variant="b" title="B 极简留白">B</button>
+      <button class="tb-varbtn" data-variant="c" title="C 渐变活力">C</button>
+      <button class="tb-varbtn" data-variant="d" title="D 高密度灰蓝">D</button>
+      <button class="tb-varbtn" data-variant="e" title="E 暗夜霓虹">E</button>
+    </div>
+    <button class="tb-mini" id="stackBtn" title="切换目标技术栈（规范视图的落地映射以此为主）">WinForms</button>
+    <button class="tb-mini" id="schemeBtn" title="切换深色 / 浅色">🌙 深色</button>
+    <button class="tb-mini on" id="motionBtn" title="开启动效 / 关闭动效">动效 开</button>
+    <button class="tb-mini" id="printBtn" title="打印为 PDF">导出 PDF</button>
+  </header>
+
+  <!-- ======================== 左栏：页面树 ======================== -->
+  <aside class="sb">
+    <div class="sb-head">
+      <input class="sb-search" id="navSearch" placeholder="搜索页面 / 弹窗…">
+    </div>
+    <nav class="sb-list" id="navList"><!-- JS 从 data-page 自动生成 --></nav>
+  </aside>
+
+  <!-- ======================== 舞台 ======================== -->
+  <main class="stagewrap">
+    <div class="stagebar">
+      <div class="crumb"><span id="crumbGroup">—</span><span class="dim">/</span><b id="crumbPage">—</b></div>
+      <div class="statebtns" id="statebtns"></div>
+      <div class="sp"></div>
+      <div class="zoombox">
+        <button id="zoomOut" title="缩小">−</button>
+        <span id="zoomVal">100%</span>
+        <button id="zoomIn" title="放大">+</button>
+        <button id="zoomFit" title="适应窗口" style="width:auto;padding:0 7px;font-size:11px">适应</button>
+      </div>
+    </div>
+
+    <div class="stage" id="stage">
+      <!--
+        ======================================================================
+        页面 1：主界面（示例，直接改内容即可）
+        data-page  唯一 id，被 data-go 引用
+        data-group 左栏分组与流程视图列
+        data-w/h   设计分辨率（决定缩放基准）
+        data-states 可选状态，逗号分隔；页面里用 .state-block[data-for=xxx] 承载
+        data-desc  右栏一句话说明
+        data-points 右栏设计要点，用 | 分隔
+        data-galaxy 本页参考的 galaxy 分类
+        ======================================================================
+      -->
+      <!-- ==================================================================
+           页面 1：主界面（72 工位一屏监控）
+           ================================================================== -->
+      <section class="page" data-page="main" data-title="主界面" data-group="主监控"
+               data-w="1440" data-h="900" data-states="default"
+               data-galaxy="Patterns,Cards,Notifications"
+               data-desc="常驻监控窗：72 工位一屏铺满，右侧运行状态、监视与 7 个批量操作。"
+               data-points="72 工位一屏铺满不滚动|顶栏只留 4 个业务入口|报警工位红点呼吸，空闲台不抢注意力">
+        <div class="app">
+          <header class="app-bar" style="height:52px">
+            <div class="app-logo">◆</div>
+            <div class="app-title">烧屏测试控制中心<span>SH-72 · Aging Console</span></div>
+            <div class="app-status" style="margin-left:10px">
+              <span class="st ok"><i class="dot"></i>通讯 已连接</span>
+              <span class="st ok"><i class="dot"></i>送风机 运行</span>
+              <span class="st plain">扫码枪 就绪</span>
+            </div>
+            <div class="app-right">
+              <span class="plno">项目 烧屏测试</span>
+              <span class="st info" style="height:20px">管理员</span>
+              <button class="btn ghost sm" data-open="dlg-login">用户权限</button>
+              <button class="btn ghost sm" data-go="policy">参数设置</button>
+              <button class="btn ghost sm" data-go="history">日志记录</button>
+              <button class="btn ghost sm" data-go="license">关于</button>
+              <span class="winbtn">—</span><span class="winbtn">□</span><span class="winbtn cl">✕</span>
+            </div>
+          </header>
+
+          <div class="app-body" style="min-height:0">
+            <main class="app-main" style="flex-direction:row;gap:10px;padding:10px;min-width:0">
+              <!-- 左：72 工位网格 -->
+              <div class="card col pad0" style="flex:1;min-width:0">
+                <div class="card-h band">
+                  <b>工位总览 · 8 × 9</b>
+                  <span class="sp"></span>
+                  <span class="legend"><i class="lg aging"></i>老化中</span>
+                  <span class="legend"><i class="lg vac"></i>抽真空</span>
+                  <span class="legend"><i class="lg done"></i>完成</span>
+                  <span class="legend"><i class="lg alarm"></i>报警</span>
+                  <span class="legend"><i class="lg idle"></i>空闲</span>
+                  <span class="legend"><i class="lg sel"></i>选中</span>
+                  <span class="tiny muted mono" style="margin-left:6px">在线 71 / 72</span>
+                </div>
+                <div class="wgrid">
+                  <div class="wcell aging"><i class="wn">NO.1</i><b class="wsn">SN2509140001</b><span class="wp">-8.2 kPa</span><span class="wt">03:21:47</span><i class="wbar"></i></div>
+                  <div class="wcell aging"><i class="wn">NO.2</i><b class="wsn">SN2509140002</b><span class="wp">-8.0 kPa</span><span class="wt">03:21:47</span><i class="wbar"></i></div>
+                  <div class="wcell aging"><i class="wn">NO.3</i><b class="wsn">SN2509140003</b><span class="wp">-7.9 kPa</span><span class="wt">03:21:46</span><i class="wbar"></i></div>
+                  <div class="wcell aging"><i class="wn">NO.4</i><b class="wsn">SN2509140004</b><span class="wp">-8.1 kPa</span><span class="wt">03:21:45</span><i class="wbar"></i></div>
+                  <div class="wcell aging"><i class="wn">NO.5</i><b class="wsn">SN2509140005</b><span class="wp">-8.3 kPa</span><span class="wt">03:21:44</span><i class="wbar"></i></div>
+                  <div class="wcell done"><i class="wn">NO.6</i><b class="wsn">SN2509140006</b><span class="wp">-8.2 kPa</span><span class="wt">08:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell alarm"><i class="wn">NO.7</i><b class="wsn">SN2509140007</b><span class="wp">-3.2 kPa</span><span class="wt">01:12:33</span><i class="wbar"></i></div>
+                  <div class="wcell done"><i class="wn">NO.8</i><b class="wsn">SN2509140008</b><span class="wp">-8.4 kPa</span><span class="wt">08:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell vac"><i class="wn">NO.9</i><b class="wsn">SN2509150009</b><span class="wp">-4.6 kPa</span><span class="wt">00:00:38</span><i class="wbar"></i></div>
+                  <div class="wcell vac"><i class="wn">NO.10</i><b class="wsn">SN2509150010</b><span class="wp">-5.1 kPa</span><span class="wt">00:00:41</span><i class="wbar"></i></div>
+                  <div class="wcell vac"><i class="wn">NO.11</i><b class="wsn">SN2509150011</b><span class="wp">-4.9 kPa</span><span class="wt">00:00:36</span><i class="wbar"></i></div>
+                  <div class="wcell vac"><i class="wn">NO.12</i><b class="wsn">SN2509150012</b><span class="wp">-5.3 kPa</span><span class="wt">00:00:40</span><i class="wbar"></i></div>
+                  <div class="wcell vac"><i class="wn">NO.13</i><b class="wsn">SN2509150013</b><span class="wp">-5.0 kPa</span><span class="wt">00:00:35</span><i class="wbar"></i></div>
+                  <div class="wcell vac"><i class="wn">NO.14</i><b class="wsn">SN2509150014</b><span class="wp">-4.7 kPa</span><span class="wt">00:00:39</span><i class="wbar"></i></div>
+                  <div class="wcell vac"><i class="wn">NO.15</i><b class="wsn">SN2509150015</b><span class="wp">-5.2 kPa</span><span class="wt">00:00:37</span><i class="wbar"></i></div>
+                  <div class="wcell vac"><i class="wn">NO.16</i><b class="wsn">SN2509150016</b><span class="wp">-4.8 kPa</span><span class="wt">00:00:42</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.17</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.18</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.19</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.20</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.21</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.22</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.23</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.24</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell aging sel"><i class="wn">NO.25</i><b class="wsn">SN2509120025</b><span class="wp">-8.6 kPa</span><span class="wt">05:44:12</span><i class="wbar"></i></div>
+                  <div class="wcell aging"><i class="wn">NO.26</i><b class="wsn">SN2509120026</b><span class="wp">-8.5 kPa</span><span class="wt">05:44:11</span><i class="wbar"></i></div>
+                  <div class="wcell aging"><i class="wn">NO.27</i><b class="wsn">SN2509120027</b><span class="wp">-8.7 kPa</span><span class="wt">05:44:10</span><i class="wbar"></i></div>
+                  <div class="wcell aging"><i class="wn">NO.28</i><b class="wsn">SN2509120028</b><span class="wp">-8.4 kPa</span><span class="wt">05:44:09</span><i class="wbar"></i></div>
+                  <div class="wcell aging"><i class="wn">NO.29</i><b class="wsn">SN2509120029</b><span class="wp">-8.8 kPa</span><span class="wt">05:44:08</span><i class="wbar"></i></div>
+                  <div class="wcell aging"><i class="wn">NO.30</i><b class="wsn">SN2509120030</b><span class="wp">-8.3 kPa</span><span class="wt">05:44:07</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.31</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.32</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.33</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.34</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.35</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.36</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.37</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.38</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.39</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.40</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.41</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.42</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.43</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.44</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.45</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.46</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.47</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.48</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell done"><i class="wn">NO.49</i><b class="wsn">SN2509110049</b><span class="wp">-8.1 kPa</span><span class="wt">08:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell done"><i class="wn">NO.50</i><b class="wsn">SN2509110050</b><span class="wp">-8.2 kPa</span><span class="wt">08:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell done"><i class="wn">NO.51</i><b class="wsn">SN2509110051</b><span class="wp">-8.0 kPa</span><span class="wt">08:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell done"><i class="wn">NO.52</i><b class="wsn">SN2509110052</b><span class="wp">-8.3 kPa</span><span class="wt">08:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell done"><i class="wn">NO.53</i><b class="wsn">SN2509110053</b><span class="wp">-8.4 kPa</span><span class="wt">08:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.54</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.55</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.56</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell offline"><i class="wn">NO.57</i><b class="wsn">—</b><span class="wp">失联</span><span class="wt">--:--:--</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.58</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.59</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.60</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.61</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.62</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.63</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.64</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.65</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.66</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.67</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.68</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.69</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.70</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.71</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.72</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00:00</span><i class="wbar"></i></div>
+                </div>
+              </div>
+
+              <!-- 右：主指标 / 监视 / 操作 / 日志（四张卡各司一个职责，不重复同一种排版） -->
+              <div class="wside">
+                <!-- ① 主指标卡：一屏只许一张，用来回答"现在最要紧的那个数是多少" -->
+                <div class="card hero">
+                  <div class="row" style="margin-bottom:6px">
+                    <span class="h-l" style="margin:0">运行状态</span><span class="sp"></span>
+                    <span class="st ok" style="height:18px"><i class="dot"></i>运行</span>
+                  </div>
+                  <div class="h-v">12<span class="h-u">台老化中</span></div>
+                  <div class="row" style="gap:5px;margin-top:8px;font-size:10.5px;color:var(--muted)">
+                    <span>抽真空 8</span><span>·</span><span>完成 7</span><span>·</span><span style="color:var(--ng);font-weight:600">报警 1</span>
+                  </div>
+                  <div class="bar" style="margin-top:7px"><i style="width:62%"></i></div>
+                </div>
+
+                <!-- ② 监视卡：三个读数，当前值最大、设定值其次、设备状态用胶囊收尾 -->
+                <div class="card">
+                  <div class="card-h"><span class="ci">◔</span><b>监视</b><span class="sp"></span><span class="tiny muted" title="长按当前温度可校准">长按可校准</span></div>
+                  <div class="row" style="margin-top:2px">
+                    <span style="font-size:11px;color:var(--muted)">当前温度</span><span class="sp"></span>
+                    <b class="mono" style="font-size:19px;font-weight:700;letter-spacing:-.3px;font-variant-numeric:tabular-nums">22.2<span style="font-size:10px;font-weight:500;color:var(--muted);margin-left:2px">°C</span></b>
+                  </div>
+                  <div class="row" style="margin-top:5px">
+                    <span style="font-size:11px;color:var(--muted)">设置温度</span><span class="sp"></span>
+                    <b class="mono" style="font-size:12.5px;color:var(--primary);font-variant-numeric:tabular-nums">25.0 °C</b>
+                  </div>
+                  <div class="hr" style="margin:8px 0"></div>
+                  <div class="row"><span style="font-size:11px;color:var(--muted)">送风机</span><span class="sp"></span><span class="st ok" style="height:18px"><i class="dot"></i>运行 · 45.2%RH</span></div>
+                </div>
+
+                <!-- ③ 操作卡：动作按钮，选中工位后执行；急停单独一种危险语义 -->
+                <div class="card col grow" style="gap:5px">
+                  <div class="card-h" style="margin-bottom:3px"><span class="ci">▶</span><b>操作</b><span class="sp"></span><span class="tiny muted">选中工位后执行</span></div>
+                  <button class="btn ghost sm" data-open="dlg-batch-recipe">批量设置配方</button>
+                  <button class="btn ghost sm" data-open="dlg-lot">录入批号</button>
+                  <button class="btn primary sm" data-go="station">启动运行</button>
+                  <button class="btn ghost sm" data-open="dlg-estop">停止运行</button>
+                  <button class="btn ghost sm">报警复位</button>
+                  <button class="btn ghost sm" data-open="dlg-unload">下料判定</button>
+                  <button class="btn sm danger" data-open="dlg-estop">全部停止（急停）</button>
+                </div>
+
+                <!-- ④ 列表卡：头 / 身 / 无卡脚（高度紧），日志密度优先 -->
+                <div class="card col pad0" style="height:120px">
+                  <div class="card-h" style="padding:7px 10px;margin:0;border-bottom:1px solid var(--sepline)">
+                    <b>日志</b><span class="sp"></span><span class="tiny muted mono">最新在上</span>
+                  </div>
+                  <div class="card-b" style="flex:1;min-height:0;padding:6px 10px;overflow:hidden">
+                    <div class="minilog" style="margin:0">
+                      <div><span class="t">13:42:06</span><span class="ok">[OK]</span> NO.6 完成老化，自动下电关阀</div>
+                      <div><span class="t">13:41:58</span><span class="ng">[NG]</span> NO.7 压力越限 -3.2kPa</div>
+                      <div><span class="t">13:41:52</span><span class="warn">[..]</span> NO.9~16 开始抽真空</div>
+                      <div><span class="t">13:41:40</span><span class="ok">[OK]</span> NO.1 真空建立完成 26s</div>
+                      <div><span class="t">13:41:26</span><span class="warn">[..]</span> 批号 LOT20261116A 已录入</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </main>
+          </div>
+
+          <footer class="app-foot">
+            <span>设备数量 72</span><span>采集间隔 1000ms</span><span>在测 20</span><span>在线 71/72</span><span>扫码枪 已连接</span>
+            <span class="sp"></span><span class="mono">2026-11-16 13:42:08</span>
+          </footer>
+        </div>
+      </section>
+
+      <!-- ==================================================================
+           页面 2：工位设置（单台）
+           ================================================================== -->
+      <section class="page" data-page="station" data-title="工位设置" data-group="工艺配置"
+               data-w="1440" data-h="900" data-states="default"
+               data-galaxy="Forms,Inputs,Toggle-switches"
+               data-desc="单台工位的 SN、配方与工艺参数，也能单独上电、下电、开真空。"
+               data-points="左状态右参数，一屏操作完|配方只许下拉选，防串配方|参数改动先暂存，保存才生效">
+        <div class="app">
+          <header class="app-bar">
+            <div class="app-logo">▣</div>
+            <div class="app-title">工位设置 · NO.7<span>Station 07</span></div>
+            <div class="app-status"><span class="st ng"><i class="dot"></i>压力报警</span><span class="st plain">SN2509140007</span></div>
+            <div class="app-right">
+              <button class="btn ghost sm" data-go="main">← 返回</button>
+              <button class="btn ghost sm" data-open="dlg-calib">温度校准</button>
+              <button class="btn primary sm">保存</button>
+            </div>
+          </header>
+          <main class="app-main" style="flex-direction:row;gap:var(--gap)">
+            <div style="width:300px;flex:0 0 auto;display:flex;flex-direction:column;gap:var(--gap)">
+              <div class="card">
+                <div class="card-h"><b>当前状态</b><span class="sp"></span><span class="st ng"><i class="dot"></i>报警</span></div>
+                <div class="statgrid">
+                  <span>运行时长</span><b class="mono">01:12:33</b>
+                  <span>当前压力</span><b class="mono" style="color:var(--ng)">-3.2 kPa</b>
+                  <span>阈值</span><b class="mono">-9.5 kPa</b>
+                  <span>温度上限</span><b class="mono">65.0 °C</b>
+                  <span>配方</span><b>烧屏8小时</b>
+                  <span>阶段</span><b style="color:var(--warn)">老化中</b>
+                </div>
+              </div>
+              <div class="card">
+                <div class="card-h"><b>单独操作</b></div>
+                <div class="col">
+                  <button class="btn ghost sm">上电</button>
+                  <button class="btn ghost sm">下电</button>
+                  <button class="btn ghost sm">打开真空阀</button>
+                  <button class="btn ghost sm">破空</button>
+                </div>
+                <div class="tiny muted" style="margin-top:9px">单独操作只影响本台，不影响其他工位。</div>
+              </div>
+            </div>
+
+            <div class="card" style="flex:1;min-width:0;display:flex;flex-direction:column">
+              <div class="card-h"><b>工艺参数</b><span class="sp"></span><span class="tiny muted">改动先暂存，点【保存】生效</span></div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 22px;max-width:760px">
+                <div class="formrow"><label>SN</label><div class="tin mono">SN2509140007</div></div>
+                <div class="formrow"><label>配方</label><div class="tin sel">烧屏8小时</div></div>
+                <div class="formrow"><label>延时时间</label><div class="tin mono">00:00:30</div></div>
+                <div class="formrow"><label>老化时长</label><div class="tin mono">08:00:00</div></div>
+                <div class="formrow"><label>温度上限</label><div class="tin mono">65.0 °C</div></div>
+                <div class="formrow"><label>负压阈值</label><div class="tin mono">-9.5 kPa</div></div>
+                <div class="formrow" style="grid-column:1/-1"><label>显示模式</label><div class="tin sel">标准（温度 + 电流）</div></div>
+              </div>
+              <div class="hr"></div>
+              <div class="row">
+                <span class="tiny muted">保存后写入工位快照，断电恢复按此重测</span>
+                <span class="sp"></span>
+                <button class="btn ghost sm">追加到队列</button>
+                <button class="btn primary sm">保存本台</button>
+              </div>
+              <div class="hr"></div>
+              <div class="card-h" style="margin-bottom:6px"><b>最近事件</b></div>
+              <table class="tbl">
+                <thead><tr><th>时间</th><th>事件</th><th class="num">压力</th><th class="num">温度</th><th>判定</th></tr></thead>
+                <tbody>
+                  <tr><td class="mono">13:41:58</td><td>压力越限 -3.2kPa 高于阈值 -9.5kPa</td><td class="num">-3.2</td><td class="num">24.1</td><td><span class="st ng">NG</span></td></tr>
+                  <tr><td class="mono">13:39:02</td><td>抽真空建立完成（用时 26s）</td><td class="num">-8.9</td><td class="num">22.8</td><td><span class="st ok">OK</span></td></tr>
+                  <tr><td class="mono">13:38:36</td><td>启动测试，配方=烧屏8小时</td><td class="num">0.0</td><td class="num">22.2</td><td><span class="st plain">记录</span></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </main>
+          <footer class="app-foot"><span>NO.7 · 老化中 · 已运行 1h 12m</span><span class="sp"></span><span class="mono">2026-11-16 13:42:08</span></footer>
+        </div>
+      </section>
+
+      <!-- ==================================================================
+           页面 3：配方管理
+           ================================================================== -->
+      <section class="page" data-page="recipe" data-title="配方管理" data-group="工艺配置"
+               data-w="1440" data-h="900" data-states="default,empty"
+               data-galaxy="Forms,Inputs,Tooltips"
+               data-desc="维护老化配方：延时、时长、温度上限、负压阈值与显示模式。"
+               data-points="左选右改，一条配方一屏看完|只留保存与删除两个写操作|删除必须二次确认">
+        <div class="app">
+          <header class="app-bar">
+            <div class="app-logo">▤</div>
+            <div class="app-title">配方管理<span>Recipe Library</span></div>
+            <div class="app-status"><span class="st info">5 条配方</span></div>
+            <div class="app-right">
+              <button class="btn ghost sm" data-go="main">← 返回</button>
+              <button class="btn ghost sm">新建配方</button>
+              <button class="btn primary sm">保存</button>
+            </div>
+          </header>
+          <main class="app-main" style="flex-direction:row;gap:var(--gap)">
+            <div class="card" style="width:320px;flex:0 0 auto;display:flex;flex-direction:column;padding:0;overflow:hidden">
+              <div class="card-h" style="padding:10px 12px;margin:0;border-bottom:1px solid var(--border)"><b>配方列表</b><span class="sp"></span><span class="tiny muted">按创建时间</span></div>
+              <div class="state-block" data-for="default" data-display="contents">
+                <div class="listrow on"><b>烧屏8小时</b><span>08:00:00 · ≤65 °C · -9.5 kPa</span><i class="st ok">默认</i></div>
+                <div class="listrow"><b>老化24小时</b><span>24:00:00 · ≤65 °C · -6.0 kPa</span></div>
+                <div class="listrow"><b>试产验证2小时</b><span>02:00:00 · ≤55 °C · -4.0 kPa</span></div>
+                <div class="listrow"><b>高温加速4小时</b><span>04:00:00 · ≤70 °C · -8.0 kPa</span></div>
+                <div class="listrow"><b>低温长跑12小时</b><span>12:00:00 · ≤45 °C · -7.0 kPa</span></div>
+              </div>
+              <div class="state-block" data-for="empty" data-display="flex" style="flex:1">
+                <div class="empty"><div class="big">▤</div><b>还没有配方</b><span>点右上角【新建配方】开始</span></div>
+              </div>
+              <div class="row" style="padding:9px 12px;border-top:1px solid var(--border)">
+                <button class="btn ghost sm">复制</button><span class="sp"></span>
+                <button class="btn sm danger" data-open="dlg-confirm-del">删除</button>
+              </div>
+            </div>
+
+            <div class="card" style="flex:1;min-width:0;display:flex;flex-direction:column">
+              <div class="card-h"><b>烧屏8小时</b><span class="sp"></span><span class="st ok"><i class="dot"></i>已保存</span></div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 26px;max-width:820px">
+                <div class="formrow"><label>配方名称</label><div class="tin">烧屏8小时</div></div>
+                <div class="formrow"><label>显示模式</label><div class="tin sel">标准（温度 + 电流）</div></div>
+                <div class="formrow"><label>延时时间</label><div class="tin mono">00:00:30</div></div>
+                <div class="formrow"><label>老化时长</label><div class="tin mono">08:00:00</div></div>
+                <div class="formrow"><label>温度上限</label><div class="tin mono">65.0 °C</div></div>
+                <div class="formrow"><label>负压阈值</label><div class="tin mono">-9.5 kPa</div></div>
+              </div>
+              <div class="hr"></div>
+              <div class="tiny muted" style="line-height:1.9">
+                配方只描述工艺，不绑定具体工位；套到工位时写入该台快照。<br>
+                负压阈值 0 表示“永远到位”，等于关闭真空保护，请谨慎填写。
+              </div>
+              <div class="hr"></div>
+              <div class="card-h" style="margin-bottom:6px"><b>使用此配方的工位</b><span class="sp"></span><span class="tiny muted">近 24h</span></div>
+              <table class="tbl">
+                <thead><tr><th>工位</th><th>SN</th><th>阶段</th><th class="num">已运行</th><th>判定</th></tr></thead>
+                <tbody>
+                  <tr><td class="mono">NO.1</td><td class="mono">SN2509140001</td><td>老化中</td><td class="num">03:21:47</td><td><span class="st ok">正常</span></td></tr>
+                  <tr><td class="mono">NO.2</td><td class="mono">SN2509140002</td><td>老化中</td><td class="num">03:21:47</td><td><span class="st ok">正常</span></td></tr>
+                  <tr><td class="mono">NO.7</td><td class="mono">SN2509140007</td><td>压力报警</td><td class="num">01:12:33</td><td><span class="st ng">NG</span></td></tr>
+                  <tr><td class="mono">NO.25</td><td class="mono">SN2509120025</td><td>老化中</td><td class="num">05:44:12</td><td><span class="st ok">正常</span></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </main>
+          <footer class="app-foot"><span>配方库 5 条</span><span>最后修改 2026-11-12 09:20</span><span class="sp"></span><span class="mono">Recipes.json</span></footer>
+        </div>
+      </section>
+
+      <!-- ==================================================================
+           页面 4：工艺策略（可视化）
+           ================================================================== -->
+      <section class="page" data-page="policy" data-title="工艺策略" data-group="工艺配置"
+               data-w="1440" data-h="900" data-states="default"
+               data-galaxy="Patterns,Cards,Radio-buttons"
+               data-desc="固定拓扑的工艺流程图：点节点改参数，预置方案可套用为自定义。"
+               data-points="拓扑锁死只读，点节点改参数|常用 13 项默认展开，高级折叠|套用覆盖自定义，必须提示">
+        <div class="app">
+          <header class="app-bar">
+            <div class="app-logo">◈</div>
+            <div class="app-title">工艺策略<span>Aging Policy</span></div>
+            <div class="app-status"><span class="st info">自定义</span><span class="st plain">管理员可改 · 改完保存本节点</span></div>
+            <div class="app-right">
+              <button class="btn ghost sm" data-go="main">← 返回</button>
+              <button class="btn ghost sm">导出策略</button>
+              <button class="btn ghost sm">导入策略</button>
+              <button class="btn primary sm">套用到自定义</button>
+            </div>
+          </header>
+
+          <div class="app-body" style="min-height:0">
+            <div class="flowcanvas">
+              <svg class="flowlines" viewBox="0 0 860 620" preserveAspectRatio="none">
+                <path d="M190 110 H250" class="fl"></path>
+                <path d="M400 110 H470" class="fl"></path>
+                <path d="M620 110 H700" class="fl"></path>
+                <path d="M775 140 V250" class="fl"></path>
+                <path d="M700 280 H620" class="fl"></path>
+                <path d="M470 280 H400" class="fl"></path>
+                <path d="M250 280 H115 V140" class="fl"></path>
+                <path d="M545 310 V380 H210" class="fl dash"></path>
+              </svg>
+              <div class="fnode" style="left:40px;top:80px"><b>待机</b><span>Station Idle</span></div>
+              <div class="fnode on" style="left:250px;top:80px"><b>开阀抽真空</b><span>Vacuum Build</span></div>
+              <div class="fnode" style="left:470px;top:80px"><b>上电老化</b><span>Aging</span></div>
+              <div class="fnode" style="left:700px;top:80px"><b>老化计时</b><span>Timer</span></div>
+              <div class="fnode" style="left:700px;top:250px"><b>完成下电</b><span>Power Off</span></div>
+              <div class="fnode" style="left:470px;top:250px"><b>下料判定</b><span>Unload Judge</span></div>
+              <div class="fnode" style="left:250px;top:250px"><b>复位待机</b><span>Reset</span></div>
+              <div class="fnode alarm" style="left:60px;top:350px"><b>真空建立失败</b><span>Alarm · 退故障台</span></div>
+              <div class="fnode mes" style="left:560px;top:400px"><b>MES 上报</b><span>无连线 · 正交配置</span></div>
+              <div class="canvas-hint">画布固定拓扑，不可增删节点；滚轮缩放、中键平移、空白右键可“适合图像”。</div>
+            </div>
+
+            <aside class="policy-side">
+              <div class="tiny muted" style="margin-bottom:5px">策略方案（预置可临时改）</div>
+              <div class="tin sel" style="margin-bottom:7px">自定义</div>
+              <div class="tiny muted" style="line-height:1.7;margin-bottom:10px">当前生效的策略，可直接改节点；预置可临时修改，点【套用到自定义】才生效。</div>
+              <div class="hr" style="margin:9px 0"></div>
+              <div class="row"><b style="font-size:12.5px">上电老化</b><span class="sp"></span><span class="st info" style="height:18px">常用 13 项</span></div>
+              <div class="panelscroll">
+                <div class="pv"><span>温度上限</span><b class="mono">65.0 °C</b></div>
+                <div class="pv"><span>超温联停</span><b style="color:var(--muted)">关闭</b></div>
+                <div class="pv"><span>温度上限报警蜂鸣</span><b style="color:var(--ok)">开启</b></div>
+                <div class="pv"><span>完成判定</span><b>老化计时到</b></div>
+                <div class="pv"><span>断电恢复</span><b>整台重测</b></div>
+                <div class="pv"><span>真空建立超时</span><b class="mono">120 s</b></div>
+                <div class="pv"><span>真空责任</span><b>整台重测</b></div>
+                <div class="pv"><span>老化失压</span><b>保持运行</b></div>
+                <div class="pv"><span>压力报警总开关</span><b style="color:var(--ok)">开启</b></div>
+                <div class="pv"><span>报警全关</span><b style="color:var(--muted)">关闭</b></div>
+                <div class="advrow">高级设置（12 项）<span>›</span></div>
+              </div>
+              <div class="row" style="margin-top:auto;padding-top:8px">
+                <button class="btn ghost sm">复位布局</button><span class="sp"></span>
+                <button class="btn primary sm">保存本节点</button>
+              </div>
+            </aside>
+          </div>
+          <footer class="app-foot"><span>策略文件 Projects\烧屏测试\Policy.json</span><span class="sp"></span><span class="mono">自定义 · 13 项常用 / 12 项高级</span></footer>
+        </div>
+      </section>
+
+      <!-- ==================================================================
+           页面 5：历史记录
+           ================================================================== -->
+      <section class="page" data-page="history" data-title="历史记录" data-group="数据与追溯"
+               data-w="1440" data-h="900" data-states="default,empty,loading"
+               data-galaxy="Cards,Forms,Notifications"
+               data-desc="按日期与事件类型查测试日志，可导出当前查询结果。"
+               data-points="筛选一行放完，只有查询是主操作|KPI 只给事件计数，不做图表|空态不挪表头位置">
+        <div class="app">
+          <header class="app-bar">
+            <div class="app-logo">▦</div>
+            <div class="app-title">历史记录<span>Test Event Log</span></div>
+            <div class="app-right">
+              <button class="btn ghost sm" data-go="main">← 返回</button>
+              <button class="btn ghost sm">报表列…</button>
+              <button class="btn primary sm">导出 Excel</button>
+            </div>
+          </header>
+          <main class="app-main">
+            <div class="card" style="padding:10px 12px">
+              <div class="row" style="gap:9px;flex-wrap:wrap">
+                <span class="tiny muted">开始</span><div class="tin mono" style="width:150px">2026-11-16</div>
+                <span class="tiny muted">结束</span><div class="tin mono" style="width:150px">2026-11-16</div>
+                <div class="tin sel" style="width:130px">全部事件</div>
+                <div class="tin" style="width:170px"><span class="ph">SN / 批号</span></div>
+                <span class="sp"></span>
+                <button class="btn primary sm">查询</button>
+                <button class="btn ghost sm">重置</button>
+              </div>
+            </div>
+
+            <div class="state-block" data-for="default" data-display="contents">
+              <div class="kpis">
+                <div class="kpi"><div class="k-l">今日事件</div><div class="k-v">1,248</div></div>
+                <div class="kpi ok"><div class="k-l">完成</div><div class="k-v">126</div></div>
+                <div class="kpi ng"><div class="k-l">报警</div><div class="k-v">3</div></div>
+                <div class="kpi"><div class="k-l">在测</div><div class="k-v">20</div></div>
+              </div>
+              <div class="card" style="flex:1;min-height:0;display:flex;flex-direction:column;padding:0;overflow:hidden">
+                <div class="card-h" style="padding:8px 12px;margin:0;border-bottom:1px solid var(--border)">
+                  <b>事件明细</b><span class="sp"></span><span class="tiny muted">共 1,248 条 · 按时间倒序</span>
+                </div>
+                <div class="scroll">
+                  <table class="tbl">
+                    <thead><tr><th>时间</th><th>工位</th><th>SN</th><th>配方</th><th>事件</th><th class="num">压力</th><th>判定</th><th style="width:34px"></th></tr></thead>
+                    <tbody>
+                      <tr><td class="mono">13:42:06</td><td class="mono">NO.6</td><td class="mono">SN2509140006</td><td>烧屏8小时</td><td>完成老化，自动下电关阀</td><td class="num">-8.2</td><td><span class="st ok">PASS</span></td><td><button class="icon-btn rowmore" data-open="dlg-unload" title="查看判定">⋯</button></td></tr>
+                      <tr><td class="mono">13:41:58</td><td class="mono">NO.7</td><td class="mono">SN2509140007</td><td>烧屏8小时</td><td>压力越限 -3.2kPa 高于阈值</td><td class="num">-3.2</td><td><span class="st ng">FAIL</span></td><td><button class="icon-btn rowmore" data-open="dlg-unload" title="查看判定">⋯</button></td></tr>
+                      <tr><td class="mono">13:41:52</td><td class="mono">NO.9~16</td><td class="mono">—</td><td>试产验证2小时</td><td>批量开始抽真空</td><td class="num">-4.8</td><td><span class="st info">记录</span></td><td><button class="icon-btn rowmore" data-open="dlg-unload" title="查看判定">⋯</button></td></tr>
+                      <tr><td class="mono">13:39:02</td><td class="mono">NO.1</td><td class="mono">SN2509140001</td><td>烧屏8小时</td><td>抽真空建立完成（26s）</td><td class="num">-8.9</td><td><span class="st ok">PASS</span></td><td><button class="icon-btn rowmore" data-open="dlg-unload" title="查看判定">⋯</button></td></tr>
+                      <tr><td class="mono">13:38:36</td><td class="mono">NO.1</td><td class="mono">SN2509140001</td><td>烧屏8小时</td><td>启动测试</td><td class="num">0.0</td><td><span class="st info">记录</span></td><td><button class="icon-btn rowmore" data-open="dlg-unload" title="查看判定">⋯</button></td></tr>
+                      <tr><td class="mono">12:58:11</td><td class="mono">NO.30</td><td class="mono">SN2509120030</td><td>老化24小时</td><td>超温报警 68.4 °C &gt; 65 °C</td><td class="num">-8.2</td><td><span class="st ng">FAIL</span></td><td><button class="icon-btn rowmore" data-open="dlg-unload" title="查看判定">⋯</button></td></tr>
+                      <tr><td class="mono">12:40:03</td><td class="mono">NO.25</td><td class="mono">SN2509120025</td><td>烧屏8小时</td><td>老化计时开始</td><td class="num">-8.6</td><td><span class="st info">记录</span></td><td><button class="icon-btn rowmore" data-open="dlg-unload" title="查看判定">⋯</button></td></tr>
+                      <tr><td class="mono">11:12:47</td><td class="mono">NO.57</td><td class="mono">—</td><td>—</td><td>气压表通讯失联</td><td class="num">—</td><td><span class="st warn">重连</span></td><td><button class="icon-btn rowmore" data-open="dlg-unload" title="查看判定">⋯</button></td></tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div class="row" style="padding:8px 12px;border-top:1px solid var(--border);font-size:11px;color:var(--muted)">
+                  <span>1,248 条</span><span class="sp"></span>
+                  <button class="btn ghost sm">上一页</button><span class="mono">1 / 125</span><button class="btn ghost sm">下一页</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="state-block" data-for="empty" data-display="flex" style="flex:1">
+              <div class="card" style="height:100%;display:flex">
+                <div class="empty"><div class="big">▤</div><b>没有符合条件的记录</b><span>换个日期或清空 SN 再查</span><button class="btn ghost sm">重置筛选</button></div>
+              </div>
+            </div>
+
+            <div class="state-block" data-for="loading" data-display="flex" style="flex:1">
+              <div class="card" style="height:100%;display:flex;flex-direction:column;gap:12px;justify-content:center;padding:34px">
+                <div class="spinner" style="margin:0 auto 6px"></div>
+                <div class="skel" style="width:60%;margin:0 auto"></div>
+                <div class="skel" style="width:82%;margin:0 auto"></div>
+                <div class="skel" style="width:45%;margin:0 auto"></div>
+              </div>
+            </div>
+          </main>
+        </div>
+      </section>
+
+      <!-- ==================================================================
+           页面 6：系统设置
+           ================================================================== -->
+      <section class="page" data-page="settings" data-title="系统设置" data-group="系统与设备"
+               data-w="1440" data-h="900" data-states="default"
+               data-galaxy="Forms,Inputs,Toggle-switches,Tooltips"
+               data-desc="按业务分类维护全部配置项，工艺项跟项目，接线项跟机器。"
+               data-points="左侧 7 类，一屏一类|参数表带说明，悬停看全部|保存只写改动项并逐项提示">
+        <div class="app">
+          <header class="app-bar">
+            <div class="app-logo">⚙</div>
+            <div class="app-title">系统设置<span>System Settings</span></div>
+            <div class="app-status"><span class="st warn">工艺项跟项目</span><span class="st plain">接线项跟机器</span></div>
+            <div class="app-right">
+              <button class="btn ghost sm" data-go="main">← 返回</button>
+              <button class="btn ghost sm" data-go="project">项目切换</button>
+              <button class="btn primary sm">保存</button>
+            </div>
+          </header>
+          <main class="app-main" style="flex-direction:row;gap:var(--gap);padding:10px">
+            <div class="card" style="width:196px;flex:0 0 auto;padding:9px">
+              <div class="tiny muted" style="margin-bottom:7px">配置分类（7）</div>
+              <div class="nav-i active"><span>●</span>基本参数</div>
+              <div class="nav-i"><span>▮</span>气压表通讯</div>
+              <div class="nav-i"><span>⇄</span>IO 与 Modbus</div>
+              <div class="nav-i"><span>❄</span>冷却送风机</div>
+              <div class="nav-i"><span>⏱</span>老化业务</div>
+              <div class="nav-i"><span>⚑</span>报警与蜂鸣</div>
+              <div class="nav-i"><span>▤</span>扫码枪与 MES</div>
+            </div>
+
+            <div class="card" style="flex:1;min-width:0;display:flex;flex-direction:column;padding:0;overflow:hidden">
+              <div class="card-h" style="padding:10px 12px;margin:0;border-bottom:1px solid var(--border)">
+                <b>基本参数</b><span class="st info" style="height:18px">8 项</span><span class="sp"></span>
+                <span class="tiny muted">鼠标悬停看每项说明</span>
+              </div>
+              <div class="scroll">
+                <table class="tbl">
+                  <thead><tr><th style="width:210px">配置项</th><th>说明</th><th style="width:230px">当前值</th><th style="width:64px">默认</th></tr></thead>
+                  <tbody>
+                    <tr><td><b>设备数量</b><div class="tiny muted mono">TotalBarometers</div></td><td>工位总数，改动会重建采集数组</td><td><div class="tin mono" style="height:26px">72</div></td><td><span class="st plain">72</span></td></tr>
+                    <tr><td><b>采集间隔</b><div class="tiny muted mono">CollectInterval</div></td><td>每轮读取气压表/温度的周期（毫秒）</td><td><div class="tin mono" style="height:26px">1000</div></td><td><span class="st plain">1000</span></td></tr>
+                    <tr><td><b>通讯模式</b><div class="tiny muted mono">UseMockCommunication</div></td><td>Mock 只用于调试，生产必须关闭</td><td><div class="tin sel" style="height:26px">真实通讯</div></td><td><span class="st plain">真实</span></td></tr>
+                    <tr><td><b>启动时自动恢复快照</b><div class="tiny muted mono">RestoreSessionOnStart</div></td><td>断电后按快照重测，勾掉则整批从空闲开始</td><td><div class="row"><span class="switch on"></span><span class="tiny muted">开启</span></div></td><td><span class="st plain">开启</span></td></tr>
+                    <tr><td><b>延时后自动上电</b><div class="tiny muted mono">AutoPowerOnAfterDelay</div></td><td>抽真空完成后等配方延时再上电</td><td><div class="row"><span class="switch on"></span><span class="tiny muted">开启</span></div></td><td><span class="st plain">开启</span></td></tr>
+                    <tr><td><b>主页刷新节拍</b><div class="tiny muted mono">UiRefreshMs</div></td><td>面板重绘最小间隔，过低会拖慢工控机</td><td><div class="tin mono" style="height:26px">200</div></td><td><span class="st plain">200</span></td></tr>
+                    <tr><td><b>日志保留天数</b><div class="tiny muted mono">LogRetentionDays</div></td><td>超期 CSV 按天清理，0 = 不清理</td><td><div class="tin mono" style="height:26px">90</div></td><td><span class="st plain">90</span></td></tr>
+                    <tr><td><b>界面主题</b><div class="tiny muted mono">AppTheme</div></td><td>深浅模式，切换后所有窗口即时生效</td><td><div class="tin sel" style="height:26px">深色</div></td><td><span class="st plain">浅色</span></td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="row" style="padding:9px 12px;border-top:1px solid var(--border)">
+                <span class="tiny muted">本次改动 2 项 · 保存后立刻写入并热生效</span>
+                <span class="sp"></span>
+                <button class="btn ghost sm">恢复本类默认</button>
+                <button class="btn primary sm">保存</button>
+              </div>
+            </div>
+          </main>
+          <footer class="app-foot"><span>配置来源：exe.config + Projects\烧屏测试\Policy.json</span><span class="sp"></span><span class="mono">热生效</span></footer>
+        </div>
+      </section>
+
+      <!-- ==================================================================
+           页面 7：通讯测试
+           ================================================================== -->
+      <section class="page" data-page="comm" data-title="通讯测试" data-group="系统与设备"
+               data-w="1440" data-h="900" data-states="default"
+               data-galaxy="Patterns,Buttons,Toggle-switches"
+               data-desc="IO 耦合器点动台：真空阀、台上电与预留点位逐路测试。"
+               data-points="点动即刻写入并回读状态|全部关闭永远可见|端口映射入口固定在底部">
+        <div class="app">
+          <header class="app-bar">
+            <div class="app-logo">⇄</div>
+            <div class="app-title">通讯测试<span>I/O Commissioning</span></div>
+            <div class="app-status"><span class="st ok"><i class="dot"></i>GX-CL140 已连接</span><span class="st plain">192.168.1.10 : 502</span></div>
+            <div class="app-right">
+              <button class="btn ghost sm" data-go="main">← 返回</button>
+              <button class="btn ghost sm" data-open="dlg-io-map">端口映射</button>
+              <button class="btn ghost sm" data-open="dlg-fan">送风机测试</button>
+            </div>
+          </header>
+
+          <main class="app-main" style="padding:10px;gap:9px">
+            <div class="row" style="gap:6px">
+              <div class="nav-i active" style="width:auto"><span>❄</span>真空阀（72 路）</div>
+              <div class="nav-i" style="width:auto"><span>⏻</span>台上电（72 路）</div>
+              <div class="nav-i" style="width:auto"><span>▤</span>预留点位</div>
+              <span class="sp"></span>
+              <span class="tiny muted">点圆点即写入，再点一次关闭</span>
+            </div>
+
+            <div class="card" style="flex:1;min-height:0;display:flex;flex-direction:column">
+              <div class="card-h"><b>真空阀 Y000 ~ Y107</b><span class="st ok" style="height:18px">已开 8 / 72</span><span class="sp"></span><span class="tiny muted">寄存器 0x2000 ~ 0x2004 · 9 × 8</span></div>
+              <div class="iogrid">
+                <span class="iod on" title="Y000 · NO.1">1</span><span class="iod on" title="Y001 · NO.2">2</span><span class="iod on" title="Y002 · NO.3">3</span><span class="iod on" title="Y003 · NO.4">4</span><span class="iod on" title="Y004 · NO.5">5</span><span class="iod" title="Y005 · NO.6">6</span><span class="iod on" title="Y006 · NO.7">7</span><span class="iod on" title="Y007 · NO.8">8</span>
+                <span class="iod on" title="Y010 · NO.9">9</span><span class="iod on" title="Y011 · NO.10">10</span><span class="iod" title="Y012 · NO.11">11</span><span class="iod" title="Y013 · NO.12">12</span><span class="iod" title="Y014 · NO.13">13</span><span class="iod" title="Y015 · NO.14">14</span><span class="iod" title="Y016 · NO.15">15</span><span class="iod" title="Y017 · NO.16">16</span>
+                <span class="iod" title="Y020 · NO.17">17</span><span class="iod" title="Y021 · NO.18">18</span><span class="iod" title="Y022 · NO.19">19</span><span class="iod" title="Y023 · NO.20">20</span><span class="iod" title="Y024 · NO.21">21</span><span class="iod" title="Y025 · NO.22">22</span><span class="iod" title="Y026 · NO.23">23</span><span class="iod" title="Y027 · NO.24">24</span>
+                <span class="iod" title="Y030 · NO.25">25</span><span class="iod" title="Y031 · NO.26">26</span><span class="iod" title="Y032 · NO.27">27</span><span class="iod" title="Y033 · NO.28">28</span><span class="iod" title="Y034 · NO.29">29</span><span class="iod" title="Y035 · NO.30">30</span><span class="iod" title="Y036 · NO.31">31</span><span class="iod" title="Y037 · NO.32">32</span>
+                <span class="iod" title="Y040 · NO.33">33</span><span class="iod" title="Y041 · NO.34">34</span><span class="iod" title="Y042 · NO.35">35</span><span class="iod" title="Y043 · NO.36">36</span><span class="iod" title="Y044 · NO.37">37</span><span class="iod" title="Y045 · NO.38">38</span><span class="iod" title="Y046 · NO.39">39</span><span class="iod" title="Y047 · NO.40">40</span>
+                <span class="iod" title="Y050 · NO.41">41</span><span class="iod" title="Y051 · NO.42">42</span><span class="iod" title="Y052 · NO.43">43</span><span class="iod" title="Y053 · NO.44">44</span><span class="iod" title="Y054 · NO.45">45</span><span class="iod" title="Y055 · NO.46">46</span><span class="iod" title="Y056 · NO.47">47</span><span class="iod" title="Y057 · NO.48">48</span>
+                <span class="iod" title="Y060 · NO.49">49</span><span class="iod" title="Y061 · NO.50">50</span><span class="iod" title="Y062 · NO.51">51</span><span class="iod" title="Y063 · NO.52">52</span><span class="iod" title="Y064 · NO.53">53</span><span class="iod" title="Y065 · NO.54">54</span><span class="iod" title="Y066 · NO.55">55</span><span class="iod" title="Y067 · NO.56">56</span>
+                <span class="iod" title="Y070 · NO.57">57</span><span class="iod" title="Y071 · NO.58">58</span><span class="iod" title="Y072 · NO.59">59</span><span class="iod" title="Y073 · NO.60">60</span><span class="iod" title="Y074 · NO.61">61</span><span class="iod" title="Y075 · NO.62">62</span><span class="iod" title="Y076 · NO.63">63</span><span class="iod" title="Y077 · NO.64">64</span>
+                <span class="iod" title="Y080 · NO.65">65</span><span class="iod" title="Y081 · NO.66">66</span><span class="iod" title="Y082 · NO.67">67</span><span class="iod" title="Y083 · NO.68">68</span><span class="iod" title="Y084 · NO.69">69</span><span class="iod" title="Y085 · NO.70">70</span><span class="iod" title="Y086 · NO.71">71</span><span class="iod" title="Y087 · NO.72">72</span>
+              </div>
+              <div class="hr"></div>
+              <div class="row" style="gap:10px">
+                <div class="card" style="flex:1;padding:9px 11px">
+                  <div class="row"><span class="tiny muted">预留 DI（只读）</span><span class="sp"></span><span class="tiny muted mono">X110 ~ X117</span></div>
+                  <div class="row" style="gap:6px;margin-top:7px">
+                    <span class="iod sm off" title="X110 · 0">0</span><span class="iod sm on" title="X111 · 1">1</span><span class="iod sm off" title="X112 · 0">2</span><span class="iod sm off" title="X113 · 0">3</span>
+                    <span class="iod sm off" title="X114 · 0">4</span><span class="iod sm off" title="X115 · 0">5</span><span class="iod sm off" title="X116 · 0">6</span><span class="iod sm off" title="X117 · 0">7</span>
+                  </div>
+                </div>
+                <div class="card" style="flex:1;padding:9px 11px">
+                  <div class="row"><span class="tiny muted">预留 DO（可点动）</span><span class="sp"></span><span class="tiny muted mono">Y220 ~ Y237</span></div>
+                  <div class="row" style="gap:6px;margin-top:7px">
+                    <span class="iod sm" title="Y220">0</span><span class="iod sm" title="Y221">1</span><span class="iod sm" title="Y222">2</span><span class="iod sm" title="Y223">3</span>
+                    <span class="iod sm" title="Y224">4</span><span class="iod sm" title="Y225">5</span><span class="iod sm" title="Y226">6</span><span class="iod sm" title="Y227">7</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </main>
+          <footer class="app-foot">
+            <span class="st ok" style="height:18px"><i class="dot"></i>通讯正常</span>
+            <span>最近读写 13:42:07</span><span>失败 0</span>
+            <span class="sp"></span>
+            <button class="btn ghost sm">读取状态</button>
+            <button class="btn ghost sm">一键关闭</button>
+            <button class="btn primary sm">重新连接</button>
+          </footer>
+        </div>
+      </section>
+
+      <!-- ==================================================================
+           页面 8：用户管理
+           ================================================================== -->
+      <section class="page" data-page="users" data-title="用户管理" data-group="权限与系统"
+               data-w="1440" data-h="900" data-states="default"
+               data-galaxy="Forms,Radio-buttons,Notifications"
+               data-desc="按角色维护账号：操作员、技术员、管理员；dev 为隐藏最高权限。"
+               data-points="角色先选，账号跟角色走|密码只写不读，留空表示不改|dev 账号不显示、不可删">
+        <div class="app">
+          <header class="app-bar">
+            <div class="app-logo">👤</div>
+            <div class="app-title">用户管理<span>Accounts</span></div>
+            <div class="app-status"><span class="st info">当前：管理员</span></div>
+            <div class="app-right">
+              <button class="btn ghost sm" data-go="main">← 返回</button>
+              <button class="btn primary sm">保存账号</button>
+            </div>
+          </header>
+          <main class="app-main" style="flex-direction:row;gap:var(--gap)">
+            <div class="card" style="width:420px;flex:0 0 auto">
+              <div class="card-h"><b>账号信息</b><span class="sp"></span><span class="tiny muted">admin</span></div>
+              <div class="formrow"><label>角色</label><div class="tin sel">管理员</div></div>
+              <div class="formrow"><label>账号</label><div class="tin mono">admin</div></div>
+              <div class="formrow"><label>新密码</label><div class="tin"><span class="ph">留空 = 不改密码</span></div><button class="icon-btn" title="显示/隐藏密码">👁</button></div>
+              <div class="formrow"><label>确认密码</label><div class="tin"><span class="ph">再输一次</span></div></div>
+              <div class="hr"></div>
+              <div class="tiny muted" style="line-height:1.9">
+                账号全角色唯一；普通管理员只能管理操作员与技术员。<br>
+                dev 为隐藏最高权限账号，界面上不出现、不可删除。
+              </div>
+              <div class="hr"></div>
+              <div class="row"><button class="btn ghost sm">新建账号</button><span class="sp"></span><button class="btn sm danger" data-open="dlg-confirm-del">删除账号</button></div>
+            </div>
+
+            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:var(--gap)">
+              <div class="card" style="padding:0;overflow:hidden">
+                <div class="card-h" style="padding:10px 12px;margin:0;border-bottom:1px solid var(--border)"><b>账号列表</b><span class="sp"></span><span class="tiny muted">共 4 个</span></div>
+                <table class="tbl">
+                  <thead><tr><th>账号</th><th>角色</th><th>最近登录</th><th>状态</th><th style="width:34px"></th></tr></thead>
+                  <tbody>
+                    <tr><td class="mono">admin</td><td>管理员</td><td class="mono">2026-11-16 08:02</td><td><span class="st ok">启用</span></td><td><button class="icon-btn rowmore" data-open="dlg-login" title="切换登录">⋯</button></td></tr>
+                    <tr><td class="mono">tech01</td><td>技术员</td><td class="mono">2026-11-15 20:41</td><td><span class="st ok">启用</span></td><td><button class="icon-btn rowmore" data-open="dlg-login" title="切换登录">⋯</button></td></tr>
+                    <tr><td class="mono">op01</td><td>操作员</td><td class="mono">2026-11-16 07:55</td><td><span class="st ok">启用</span></td><td><button class="icon-btn rowmore" data-open="dlg-login" title="切换登录">⋯</button></td></tr>
+                    <tr><td class="mono">op02</td><td>操作员</td><td class="mono">2026-10-30 19:12</td><td><span class="st plain">停用</span></td><td><button class="icon-btn rowmore" data-open="dlg-login" title="切换登录">⋯</button></td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="card" style="flex:1">
+                <div class="card-h"><b>角色能力</b><span class="sp"></span><span class="tiny muted">权限从低到高</span></div>
+                <div class="permrow"><b>操作员</b><span>启停本台、录入批号、查看历史</span><i class="st plain">日常</i></div>
+                <div class="permrow"><b>技术员</b><span>以上 + 参数设置、通讯测试、送风机测试</span><i class="st info">调试</i></div>
+                <div class="permrow"><b>管理员</b><span>以上 + 系统设置、工艺策略编辑、项目切换、用户管理</span><i class="st warn">最高</i></div>
+              </div>
+            </div>
+          </main>
+          <footer class="app-foot"><span>密码以 PBKDF2 哈希落盘，明文不存</span><span class="sp"></span><span class="mono">Users.json</span></footer>
+        </div>
+      </section>
+
+      <!-- ==================================================================
+           页面 9：项目切换
+           ================================================================== -->
+      <section class="page" data-page="project" data-title="项目切换" data-group="工艺配置"
+               data-w="1440" data-h="900" data-states="default"
+               data-galaxy="Cards,Forms,Notifications"
+               data-desc="一个项目一套工艺：配方、工位设置、策略与自定义槽。"
+               data-points="切换即时生效不用重启|在测工位拦停并说明原因|新建以当前项目为模板">
+        <div class="app">
+          <header class="app-bar">
+            <div class="app-logo">▤</div>
+            <div class="app-title">项目切换<span>Project Profile</span></div>
+            <div class="app-status"><span class="st info">当前：烧屏测试</span><span class="st plain">在测 20 台</span></div>
+            <div class="app-right">
+              <button class="btn ghost sm" data-go="settings">← 返回设置</button>
+              <button class="btn primary sm">切换并生效</button>
+            </div>
+          </header>
+          <main class="app-main" style="flex-direction:row;gap:var(--gap)">
+            <div class="card" style="width:320px;flex:0 0 auto;display:flex;flex-direction:column;padding:0;overflow:hidden">
+              <div class="card-h" style="padding:10px 12px;margin:0;border-bottom:1px solid var(--border)"><b>项目列表</b><span class="sp"></span><span class="tiny muted">3 个</span></div>
+              <div class="state-block" data-for="default" data-display="contents">
+                <div class="listrow on"><b>烧屏测试</b><span>配方 5 · 策略 自定义 · 当前</span><i class="st ok">当前</i></div>
+                <div class="listrow"><b>客户A-大屏老化</b><span>配方 3 · 策略 预置B</span></div>
+                <div class="listrow"><b>试产-低温验证</b><span>配方 2 · 策略 预置D</span></div>
+              </div>
+              <div class="row" style="padding:9px 12px;border-top:1px solid var(--border);gap:6px">
+                <div class="tin" style="height:26px"><span class="ph">新项目名</span></div>
+                <button class="btn ghost sm">新建</button>
+              </div>
+              <div class="row" style="padding:0 12px 10px">
+                <span class="sp"></span><button class="btn sm danger" data-open="dlg-confirm-del">删除项目</button>
+              </div>
+            </div>
+
+            <div class="card" style="flex:1;min-width:0">
+              <div class="card-h"><b>烧屏测试</b><span class="st ok"><i class="dot"></i>当前项目</span><span class="sp"></span><span class="tiny muted">Projects\烧屏测试\</span></div>
+              <div class="kpis" style="grid-template-columns:repeat(3,1fr)">
+                <div class="kpi"><div class="k-l">配方</div><div class="k-v">5</div></div>
+                <div class="kpi"><div class="k-l">工位设置</div><div class="k-v">12</div></div>
+                <div class="kpi"><div class="k-l">策略</div><div class="k-v" style="font-size:15px">自定义</div></div>
+              </div>
+              <div class="hr"></div>
+              <div class="card-h" style="margin-bottom:6px"><b>切换时会同步的四处</b></div>
+              <table class="tbl">
+                <thead><tr><th>文件</th><th>内容</th><th>跟随</th><th>切换后</th></tr></thead>
+                <tbody>
+                  <tr><td>Recipes.json</td><td>配方库</td><td>项目</td><td><span class="st ok">即时重载</span></td></tr>
+                  <tr><td>StationSettings.json</td><td>工位覆盖参数</td><td>项目</td><td><span class="st ok">即时重载</span></td></tr>
+                  <tr><td>Policy.json</td><td>工艺策略叠加</td><td>项目</td><td><span class="st ok">即时重载</span></td></tr>
+                  <tr><td>CustomPolicy.json</td><td>自定义策略槽</td><td>项目</td><td><span class="st ok">即时重载</span></td></tr>
+                </tbody>
+              </table>
+              <div class="hr"></div>
+              <div class="card" style="background:var(--warndim);border-color:transparent;padding:10px 12px">
+                <div class="row"><span class="st warn" style="height:18px"><i class="dot"></i>注意</span><span style="font-size:11.5px">当前有 20 台在测，切换会先拦停并提示；配方与 SN 不会带过去。</span></div>
+              </div>
+            </div>
+          </main>
+          <footer class="app-foot"><span>新建项目 = 复制当前项目的配方 / 工位设置 / 策略</span><span class="sp"></span><span class="mono">Projects\</span></footer>
+        </div>
+      </section>
+
+      <!-- ==================================================================
+           页面 10：软件授权
+           ================================================================== -->
+      <section class="page" data-page="license" data-title="软件授权" data-group="权限与系统"
+               data-w="1440" data-h="900" data-states="default"
+               data-galaxy="Forms,Inputs,Notifications"
+               data-desc="查看设备编码、输入激活码；与《获取激活码》工具同一套算法。"
+               data-points="设备码只读，禁止手改|激活成功关窗即解灰|不阻断启动，只每小时提醒">
+        <div class="app">
+          <header class="app-bar">
+            <div class="app-logo">◆</div>
+            <div class="app-title">软件授权<span>License</span></div>
+            <div class="app-status"><span class="st ok"><i class="dot"></i>已激活 · 永久</span></div>
+            <div class="app-right">
+              <button class="btn ghost sm" data-go="main">← 返回</button>
+              <button class="btn primary sm">激活</button>
+            </div>
+          </header>
+          <main class="app-main" style="flex-direction:row;gap:var(--gap)">
+            <div class="card" style="flex:1;max-width:640px">
+              <div class="card-h"><b>授权状态</b><span class="sp"></span><span class="st ok"><i class="dot"></i>永久授权</span></div>
+              <div class="formrow"><label>设备 ID</label><div class="tin mono" title="CPU ProcessorId，只读">BFEBFBFF000506E3</div></div>
+              <div class="formrow"><label>设备码</label><div class="tin mono" title="发给厂商换激活码">7f3a1c9e2b46d085</div><button class="btn ghost sm">复制</button></div>
+              <div class="hr"></div>
+              <div class="formrow"><label>激活码</label><div class="tin mono"><span class="ph">粘贴 30 位激活码</span></div></div>
+              <div class="row" style="padding-left:94px"><span class="stline plain"><i class="dot"></i>永久码与 30 天码都填这里</span></div>
+              <div class="hr"></div>
+              <div class="row">
+                <span class="tiny muted">授权文件 MainSetting.ini · 与源工具完全一致</span>
+                <span class="sp"></span>
+                <button class="btn ghost sm" data-open="dlg-version">版本说明</button>
+                <button class="btn primary sm">激活</button>
+              </div>
+            </div>
+            <div class="card" style="flex:1;min-width:0">
+              <div class="card-h"><b>怎么获取激活码</b></div>
+              <div class="steps">
+                <div><i>1</i><b>复制设备码</b><span>点右侧【复制】，发给设备厂商。</span></div>
+                <div><i>2</i><b>厂商生成</b><span>用同一套《获取激活码》工具，按设备码生成。</span></div>
+                <div><i>3</i><b>粘贴激活</b><span>激活码填入左侧，点【激活】，关窗即生效。</span></div>
+              </div>
+              <div class="hr"></div>
+              <div class="tiny muted" style="line-height:1.9">
+                新机未激活时每小时提醒一次，不阻断启动与生产；<br>
+                激活状态只影响【用户权限】按钮可用性，不影响正在运行的任务。
+              </div>
+            </div>
+          </main>
+          <footer class="app-foot"><span>设备码来自 WMI CPU ProcessorId</span><span class="sp"></span><span class="mono">MainSetting.ini [RunHash]</span></footer>
+        </div>
+      </section>
+    </div>
+
+    <!-- ==================== 总览视图 ==================== -->
+    <div class="view" id="view-overview">
+      <div class="ov-sec">
+        <div class="ov-sec-h"><b>全部界面</b><span class="n" id="ovCount">—</span></div>
+        <div class="ov-grid" id="ovGrid"></div>
+      </div>
+    </div>
+
+    <!-- ==================== 跳转关系视图 ==================== -->
+    <div class="view" id="view-flow">
+      <div class="flow-legend">
+        <span><i></i>页面跳转（data-go）</span>
+        <span><i class="dash"></i>打开弹窗（data-open）</span>
+        <span>只画前进路径 · 返回/关闭不画线 · 点节点进入界面</span>
+      </div>
+      <div class="flow-wrap" id="flowWrap">
+        <svg class="flow-svg" id="flowSvg"></svg>
+      </div>
+    </div>
+
+    <!-- ==================== 规范视图 ==================== -->
+    <div class="view" id="view-spec">
+      <div class="sp-grid">
+        <div class="sp-card">
+          <h4>当前方案 Token</h4>
+          <div class="tok" id="tokList"></div>
+          <div class="sp-note">页面里所有颜色/圆角/间距都必须走这些变量，禁止写死色值；换方案时才能整页无痕切换。</div>
+        </div>
+        <div class="sp-card is-target" id="mapWf">
+          <h4>落地映射 · WinForms<span class="stack-badge">目标栈</span></h4>
+          <div class="map" id="mapWfList"></div>
+          <div class="sp-note">圆角走自绘 GraphicsPath（Region 四角脏边需 AntiAlias + 半像素补偿）；无原生阴影，用双层 Panel；取色统一走 Theme 静态类。</div>
+        </div>
+        <div class="sp-card" id="mapWpf">
+          <h4>落地映射 · WPF<span class="stack-badge">目标栈</span></h4>
+          <div class="map" id="mapWpfList"></div>
+          <div class="sp-note">换肤用 DynamicResource（StaticResource 切主题不刷新）；DropShadowEffect 只给浮层，大列表会掉帧；矢量布局天然适配高 DPI。</div>
+        </div>
+        <div class="sp-card">
+          <h4>按钮与状态</h4>
+          <div class="sp-demo">
+            <button class="btn primary">主操作</button>
+            <button class="btn">次操作</button>
+            <button class="btn ghost">取消</button>
+            <button class="btn ghost sm">小号</button>
+            <button class="btn disabled">禁用</button>
+          </div>
+          <div class="sp-demo" style="margin-top:12px">
+            <span class="st ok"><i class="dot"></i>运行中</span>
+            <span class="st warn"><i class="dot"></i>重连中</span>
+            <span class="st ng"><i class="dot"></i>故障</span>
+            <span class="st info"><i class="dot"></i>提示</span>
+            <span class="st plain">离线</span>
+          </div>
+          <div class="sp-demo" style="margin-top:12px">
+            <span class="switch on"></span><span class="switch"></span>
+            <span class="chk on">✓</span><span class="chk"></span>
+          </div>
+        </div>
+        <div class="sp-card">
+          <h4>输入与表格</h4>
+          <div class="formrow"><label style="width:64px">名称</label><div class="tin">相机 1</div></div>
+          <div class="formrow"><label style="width:64px">模式</label><div class="tin sel">连续采集</div></div>
+          <table class="tbl" style="margin-top:8px">
+            <thead><tr><th>点位</th><th class="num">值</th><th>判定</th></tr></thead>
+            <tbody>
+              <tr><td>外径</td><td class="num">12.503</td><td><span class="st ok">OK</span></td></tr>
+              <tr><td>同轴度</td><td class="num">0.008</td><td><span class="st ok">OK</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="sp-card">
+          <h4>动效样本</h4>
+          <div class="sp-demo">
+            <button class="btn primary" id="animReplay">点击重播</button>
+            <span class="st ok" id="animPulse"><i class="dot"></i>脉冲</span>
+          </div>
+          <div class="sp-note">页面切换 = 淡入 + 上移 12px；弹窗 = 遮罩淡入 + 对话框缩放；列表行 = 左侧滑入。全部受「动效 开/关」总闸控制，也尊重 prefers-reduced-motion。</div>
+        </div>
+
+        <!-- ============ 卡片规范：整行区块，解剖 + 参数 + 状态 + 语言库 ============
+             卡片的层次只有三层手段：底色差（panel / panel2 / card-well）、1px 描边、顶缘 1px 高光。
+             重阴影只属于浮层弹窗；卡片上用重阴影 = 一屏七十二张卡互相压，看着必然脏。 -->
+        <div class="sp-card sp-wide">
+          <h4>卡片规范<span class="sb-tag">Card System</span></h4>
+          <div class="cs-grid">
+            <div>
+              <div class="cs-sub">① 结构解剖（真实 DOM，不是示意图）</div>
+              <div class="anat">
+                <div class="card" style="padding:0">
+                  <div class="card-h band"><span class="ci">▤</span><b>卡头 .card-h</b><span class="sp"></span><span class="mono tiny">20px 图标 + 12.5/700</span></div>
+                  <div class="card-b" style="padding:var(--card-pad)">
+                    <div class="tiny muted">卡身直接写内容，不再多包一层。</div>
+                    <div class="row" style="margin-top:9px;gap:6px">
+                      <span class="st ok" style="height:18px"><i class="dot"></i>一卡一个语义色</span>
+                      <span class="tiny muted">数字 tabular-nums 右对齐</span>
+                    </div>
+                  </div>
+                  <div class="card-f"><span>卡脚 .card-f</span><span class="sp"></span><span class="mono tiny">动作 / 汇总</span></div>
+                </div>
+              </div>
+              <div class="cs-notes">
+                <div class="cs-note"><b>1</b><span><i>.card</i> = 1px 描边 + 圆角 <i>var(--card-r)</i> + 顶缘高光；层次靠底色差，不靠重阴影。</span></div>
+                <div class="cs-note"><b>2</b><span>卡脚用负 margin 通栏贴底，动作与汇总只放卡脚，卡身只放读得懂的内容。</span></div>
+                <div class="cs-note"><b>3</b><span>卡套卡降级为 <i>.card.inset</i>（浅底、去描边、圆角小 4px），禁止双描边双圆角叠在一起。</span></div>
+                <div class="cs-note"><b>4</b><span>一张卡只出现一个语义色：左缘条 / 关键数字 / 徽标三者只选一。</span></div>
+              </div>
+            </div>
+            <div>
+              <div class="cs-sub">② 参数（实时读当前方案 Token）</div>
+              <div class="cs-kv" id="cardParamList"></div>
+              <div class="cs-sub" style="margin-top:16px">③ 状态矩阵</div>
+              <div class="cs-state-grid">
+                <div class="cs-state"><div class="card" style="padding:10px 12px"><b class="tiny">默认</b></div><span>描边 + 顶缘高光</span></div>
+                <div class="cs-state"><div class="card hoverable" style="padding:10px 12px;border-color:var(--card-hover-border)"><b class="tiny">悬停</b></div><span>上移 1px + 边框提亮</span></div>
+                <div class="cs-state"><div class="card sel" style="padding:10px 12px"><b class="tiny">选中</b></div><span>主色边 + 3px 光晕</span></div>
+                <div class="cs-state"><div class="card rail ng" style="padding:10px 12px"><b class="tiny">告警</b></div><span>左缘 3px 红条</span></div>
+                <div class="cs-state"><div class="card top" style="padding:10px 12px"><b class="tiny">焦点</b></div><span>顶线 3px 渐变</span></div>
+                <div class="cs-state"><div class="card" style="padding:10px 12px;opacity:.55"><b class="tiny">禁用</b></div><span>整体 55%（慎用）</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="sp-note">
+            必做：①卡内间距只用 6 / 9 / 14 三档；②数字一律 tabular-nums 且右对齐；③一张卡只出现一个语义色；
+            ④动作与汇总放卡脚，卡身只放读得懂的内容；⑤内容只有两行就换 <b>.card.tight</b>，别让卡片空着半张脸。<br>
+            禁做：①卡套卡再描一圈边；②整卡铺语义色底；③标题与正文同字号同级色；④卡里塞满 5 种颜色和 3 种圆角。
+          </div>
+        </div>
+
+        <!-- 语言库直接铺在页面底上（不再套一层卡，否则就是"卡套卡"的反面教材） -->
+        <div class="sp-wide">
+          <div class="cs-sub">④ 卡片语言库 · 8 种职责（同一套 Token，按职责选，不按喜好选）</div>
+          <div class="cs-sample-grid">
+            <div class="card col">
+              <div class="card-h"><span class="ci">▤</span><b>容器卡</b><span class="sp"></span><span class="mono tiny">.card</span></div>
+              <div class="card-b">
+                <div class="tiny">页面主分区，同页 2~4 张，多了就拆页。</div>
+                <div class="tiny muted" style="margin-top:5px">头 / 身 / 脚三段，脚放汇总与动作。</div>
+                <div class="row" style="margin-top:8px"><span class="tiny muted">卡间距</span><span class="sp"></span><span class="mono tiny" style="color:var(--fg)">14px</span></div>
+                <div class="row" style="margin-top:5px"><span class="tiny muted">卡内边距</span><span class="sp"></span><span class="mono tiny" style="color:var(--fg)">16 / 12 / 9</span></div>
+              </div>
+              <div class="card-f"><span>适用：分块混排</span><span class="sp"></span><span class="tiny">共 12 项</span></div>
+            </div>
+            <div class="card hero col">
+              <div class="row" style="margin-bottom:6px"><span class="h-l" style="margin:0">在测工位</span><span class="sp"></span><span class="st ok" style="height:18px"><i class="dot"></i>运行</span></div>
+              <div class="h-v">12<span class="h-u">台</span></div>
+              <div class="row" style="gap:5px;margin-top:7px;font-size:10.5px;color:var(--muted)">
+                <span>抽真空 8</span><span>·</span><span>完成 7</span><span>·</span><span style="color:var(--ng)">报警 1</span>
+              </div>
+              <div class="row" style="margin-top:8px"><span class="tiny muted">在线</span><span class="sp"></span><span class="mono tiny" style="color:var(--fg)">71 / 72</span></div>
+              <div class="row" style="margin-top:5px"><span class="tiny muted">一次通过率</span><span class="sp"></span><span class="mono tiny" style="color:var(--ok)">98.6%</span></div>
+              <div class="card-f" style="margin-top:var(--card-pad)"><span>一屏只许一张</span><span class="sp"></span><span class="mono tiny">.card.hero</span></div>
+            </div>
+            <div class="card col pad0">
+              <div class="card-h band"><span class="ci">☰</span><b>列表卡</b><span class="sp"></span><span class="mono tiny">.pad0 + .rows</span></div>
+              <div class="rows">
+                <div class="r"><span class="ri">1</span><span class="rm">吸盘真空建立超时</span><span class="rv">14:02</span></div>
+                <div class="r"><span class="ri">2</span><span class="rm">批号 LOT20261116A 已录入</span><span class="rv">13:51</span></div>
+                <div class="r"><span class="ri">3</span><span class="rm">工位 12 已复位</span><span class="rv">13:40</span></div>
+              </div>
+              <div class="card-f"><span>行高 30 · 悬停提亮</span><span class="sp"></span><span class="tiny">查看全部</span></div>
+            </div>
+            <div class="card col rail ng">
+              <div class="card-h"><span class="ci" style="background:var(--ngdim);color:var(--ng)">!</span><b>告警卡</b><span class="sp"></span><span class="mono tiny">.rail.ng</span></div>
+              <div class="card-b">
+                <div class="tiny">NO.7 压力越限 -3.2 kPa</div>
+                <div class="tiny muted" style="margin-top:5px">只染左缘 3px 与标题，不整卡铺红底。</div>
+                <div class="row" style="margin-top:8px"><span class="tiny muted">阈值</span><span class="sp"></span><span class="mono tiny" style="color:var(--ng)">-2.0 kPa</span></div>
+                <div class="row" style="margin-top:5px"><span class="tiny muted">已持续</span><span class="sp"></span><span class="mono tiny" style="color:var(--fg)">03:12</span></div>
+              </div>
+              <div class="card-f"><span>处置动作固定放卡脚</span><span class="sp"></span><span class="btn ghost sm">查看</span></div>
+            </div>
+            <div class="card col top">
+              <div class="card-h"><span class="ci">◎</span><b>顶线焦点卡</b><span class="sp"></span><span class="mono tiny">.card.top</span></div>
+              <div class="card-b">
+                <div class="tiny">3px 渐变顶线 = “当前正在看的那张”。</div>
+                <div class="row" style="margin-top:9px"><span class="tiny muted">当前工位</span><span class="sp"></span><span class="mono tiny" style="color:var(--fg)">NO.25</span></div>
+                <div class="bar" style="margin-top:7px"><i style="width:72%"></i></div>
+                <div class="tiny muted" style="margin-top:6px">老化 05:44:12 / 08:00:00</div>
+              </div>
+              <div class="card-f"><span>一屏只允许一张，多张等于没有焦点</span></div>
+            </div>
+            <div class="card col">
+              <div class="card-h"><span class="ci">◫</span><b>内嵌分区</b><span class="sp"></span><span class="mono tiny">.card.inset</span></div>
+              <div class="card-b">
+                <div class="card inset">
+                  <div class="tiny" style="font-weight:700;margin-bottom:4px">浅底分区，圆角小 4px</div>
+                  <div class="tiny muted">卡内再分区只用它，禁双描边双圆角。</div>
+                </div>
+                <div class="card inset" style="margin-top:8px">
+                  <div class="row"><span class="tiny muted">只读区</span><span class="sp"></span><span class="mono tiny">SN / 设备码</span></div>
+                </div>
+              </div>
+              <div class="card-f"><span>适用：卡内分组 / 只读区</span></div>
+            </div>
+            <div class="card col">
+              <div class="card-h"><span class="ci">▦</span><b>工位瓦片</b><span class="sp"></span><span class="mono tiny">.wcell</span></div>
+              <div class="card-b">
+                <div class="wgrid" style="grid-template-columns:1fr 1fr;grid-auto-rows:auto;padding:0;gap:5px;flex:none">
+                  <div class="wcell aging"><i class="wn">NO.1</i><b class="wsn">SN250914001</b><span class="wp">-8.2 kPa</span><span class="wt">03:21</span><i class="wbar"></i></div>
+                  <div class="wcell alarm"><i class="wn">NO.7</i><b class="wsn">SN250914007</b><span class="wp">-3.2 kPa</span><span class="wt">01:12</span><i class="wbar"></i></div>
+                  <div class="wcell done"><i class="wn">NO.6</i><b class="wsn">SN250914006</b><span class="wp">-8.2 kPa</span><span class="wt">08:00</span><i class="wbar"></i></div>
+                  <div class="wcell idle"><i class="wn">NO.17</i><b class="wsn">—</b><span class="wp">—</span><span class="wt">00:00</span><i class="wbar"></i></div>
+                </div>
+              </div>
+              <div class="card-f"><span>一格只放：编号 + SN + 压力/时间</span></div>
+            </div>
+            <div class="col" style="gap:8px;min-width:0">
+              <div class="card fold">
+                <div class="f-h"><span>▾</span>折叠组卡<span class="sp"></span><span class="mono tiny">.card.fold</span></div>
+                <div class="f-b">
+                  <div class="tiny muted">设置页的分组：组头常驻、组身折叠。</div>
+                  <div class="row" style="margin-top:8px"><span class="tiny">通讯参数</span><span class="sp"></span><span class="mono tiny">6 项</span></div>
+                  <div class="row" style="margin-top:5px"><span class="tiny muted">工艺参数</span><span class="sp"></span><span class="mono tiny">12 项</span></div>
+                </div>
+              </div>
+              <div class="card glass" style="padding:11px 12px">
+                <div class="row" style="margin-bottom:6px"><b class="tiny">玻璃浮层卡</b><span class="sp"></span><span class="mono tiny">.card.glass</span></div>
+                <div class="tiny muted">只给压在内容上的浮层/抽屉，普通分块不用。</div>
+              </div>
+            </div>
+          </div>
+          <div class="sp-note" id="cardMood"></div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- ======================== 右栏：当前页说明 ======================== -->
+  <aside class="insp">
+    <div class="insp-scroll" id="inspBody"></div>
+  </aside>
+</div>
+
+<!-- ======================== 弹窗层 ======================== -->
+<div class="modal-layer" id="modalLayer">
+  <!-- ==================================================================
+       弹窗 1：切换权限登录
+       ================================================================== -->
+  <div class="dlg-modal" data-dialog="dlg-login" data-title="切换用户权限" data-w="440" data-h="300" data-parent="main" style="display:none">
+    <div class="dlg" style="--dw:440px">
+      <div class="dlg-title"><span class="ic">👤</span>切换为 管理员 权限<span class="winbtns"><i class="cl" data-close>✕</i></span></div>
+      <div class="dlg-body">
+        <div class="formrow"><label>用户名</label><div class="tin sel">admin</div></div>
+        <div class="formrow"><label>密　码</label><div class="tin mono">••••••</div><button class="icon-btn" title="显示密码">👁</button></div>
+        <div class="row" style="padding-left:94px;margin-top:2px"><span class="chk on">✓</span><span class="tiny muted">记住登录，下次自动填入</span></div>
+        <div class="hr"></div>
+        <div class="tiny muted" style="text-align:center">连续输错 5 次将锁定 5 分钟</div>
+      </div>
+      <div class="dlg-foot">
+        <span class="sp"></span>
+        <button class="btn ghost" data-close>取消</button>
+        <button class="btn primary" data-close>确定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================================================================
+       弹窗 2：录入批号
+       ================================================================== -->
+  <div class="dlg-modal" data-dialog="dlg-lot" data-title="录入批号" data-w="520" data-h="240" data-parent="main" style="display:none">
+    <div class="dlg" style="--dw:520px">
+      <div class="dlg-title"><span class="ic">▤</span>录入批号<span class="sub">批号贯穿本批追溯</span><span class="winbtns"><i class="cl" data-close>✕</i></span></div>
+      <div class="dlg-body">
+        <div class="formrow" style="margin-bottom:6px"><label>批号</label><div class="tin mono" style="border-color:var(--primary)">LOT20261116A</div></div>
+        <div class="tiny muted" style="padding-left:94px">支持扫码枪直接扫入；可含字母、数字、下划线。</div>
+        <div class="hr"></div>
+        <div class="row"><span class="stline plain"><i class="dot"></i>录入后可继续绑定工位与 SN</span></div>
+      </div>
+      <div class="dlg-foot">
+        <span class="sp"></span>
+        <button class="btn ghost" data-close>取消</button>
+        <button class="btn primary" data-open="dlg-binding">下一步：绑定 SN</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================================================================
+       弹窗 3：工位与 SN 绑定
+       ================================================================== -->
+  <div class="dlg-modal" data-dialog="dlg-binding" data-title="工位与 SN 绑定" data-w="760" data-h="480" data-parent="main" style="display:none">
+    <div class="dlg" style="--dw:760px">
+      <div class="dlg-title"><span class="ic">▤</span>工位与 SN 绑定<span class="sub">批号 LOT20261116A</span><span class="winbtns"><i class="cl" data-close>✕</i></span></div>
+      <div class="dlg-body" style="display:flex;gap:16px;min-height:300px">
+        <div style="width:290px;flex:0 0 auto">
+          <div class="formrow"><label>批号</label><div class="tin mono">LOT20261116A</div></div>
+          <div class="formrow"><label>工位号</label><div class="tin mono" style="border-color:var(--primary)">07</div></div>
+          <div class="formrow"><label>SN</label><div class="tin mono" style="border-color:var(--primary)">SN2509140007</div></div>
+          <div class="tiny muted" style="padding-left:94px">扫码枪扫 2 位数字=工位号，其余=SN</div>
+          <div class="hr"></div>
+          <div class="tiny muted" style="line-height:1.9">未保存的绑定只在本弹窗内，点【完成】才写入。</div>
+          <div style="margin-top:14px"><button class="btn ghost sm">加入列表</button></div>
+        </div>
+        <div class="card" style="flex:1;min-width:0;padding:0;overflow:hidden;display:flex;flex-direction:column">
+          <div class="card-h" style="padding:8px 10px;margin:0;border-bottom:1px solid var(--border)"><b>已绑定</b><span class="sp"></span><span class="tiny muted">4 条</span></div>
+          <div class="scroll">
+            <table class="tbl">
+              <thead><tr><th>工位</th><th>SN</th><th></th></tr></thead>
+              <tbody>
+                <tr><td class="mono">NO.01</td><td class="mono">SN2509140001</td><td><button class="icon-btn rowmore" title="删除">✕</button></td></tr>
+                <tr><td class="mono">NO.02</td><td class="mono">SN2509140002</td><td><button class="icon-btn rowmore" title="删除">✕</button></td></tr>
+                <tr><td class="mono">NO.03</td><td class="mono">SN2509140003</td><td><button class="icon-btn rowmore" title="删除">✕</button></td></tr>
+                <tr><td class="mono">NO.07</td><td class="mono">SN2509140007</td><td><button class="icon-btn rowmore" title="删除">✕</button></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="dlg-foot">
+        <span class="footnote">重复工位号会覆盖原绑定</span><span class="sp"></span>
+        <button class="btn ghost" data-close>取消</button>
+        <button class="btn primary" data-close>完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================================================================
+       弹窗 4：批量设置配方
+       ================================================================== -->
+  <div class="dlg-modal" data-dialog="dlg-batch-recipe" data-title="批量设置配方" data-w="640" data-h="480" data-parent="main" style="display:none">
+    <div class="dlg" style="--dw:640px">
+      <div class="dlg-title"><span class="ic">▤</span>批量设置配方<span class="sub">应用到 5 台选中工位</span><span class="winbtns"><i class="cl" data-close>✕</i></span></div>
+      <div class="dlg-body">
+        <div class="formrow"><label>配方</label><div class="tin sel">烧屏8小时</div></div>
+        <div class="hr"></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 20px">
+          <div class="formrow"><label>延时时间</label><div class="tin mono">00:00:30</div></div>
+          <div class="formrow"><label>老化时长</label><div class="tin mono">08:00:00</div></div>
+          <div class="formrow"><label>温度上限</label><div class="tin mono">65.0 °C</div></div>
+          <div class="formrow"><label>负压阈值</label><div class="tin mono">-9.5 kPa</div></div>
+          <div class="formrow" style="grid-column:1/-1"><label>显示模式</label><div class="tin sel">标准（温度 + 电流）</div></div>
+        </div>
+        <div class="hr"></div>
+        <div class="row"><span class="tiny muted">已选：NO.1 / NO.2 / NO.3 / NO.4 / NO.7</span><span class="sp"></span><span class="st info" style="height:18px">5 台</span></div>
+        <div class="tiny muted" style="margin-top:6px">应用时先写入配方库，再逐台下发；负压 0 = 阈值 0，真空保护失效。</div>
+      </div>
+      <div class="dlg-foot">
+        <span class="sp"></span>
+        <button class="btn ghost" data-close>取消</button>
+        <button class="btn primary" data-close>应用</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================================================================
+       弹窗 5：下料判定
+       ================================================================== -->
+  <div class="dlg-modal" data-dialog="dlg-unload" data-title="下料判定" data-w="560" data-h="440" data-parent="main" style="display:none">
+    <div class="dlg" style="--dw:560px">
+      <div class="dlg-title"><span class="ic">▣</span>下料判定<span class="sub">3 台已完成</span><span class="winbtns"><i class="cl" data-close>✕</i></span></div>
+      <div class="dlg-body">
+        <div class="row" style="margin-bottom:12px"><span class="st info">范围：NO.6 / NO.8 / NO.49</span><span class="sp"></span><span class="tiny muted">只对已完成台生效</span></div>
+        <div class="row" style="gap:8px;margin-bottom:12px">
+          <span class="btn ghost sm" style="border-color:var(--ok);color:var(--ok);background:var(--okdim)">✓ PASS</span>
+          <span class="btn ghost sm">FAIL</span>
+          <span class="sp"></span>
+          <span class="tiny muted">默认 PASS</span>
+        </div>
+        <div class="formrow"><label>不良代码</label><div class="tin"><span class="ph">FAIL 时必填</span></div></div>
+        <div class="formrow"><label>处置方式</label><div class="tin sel">返修</div></div>
+        <div class="hr"></div>
+        <div class="tiny muted" style="line-height:1.9">判定写入 CSV 事件流，可在历史记录里按工位追溯；<br>执行后该台回到空闲，不影响其他在测工位。</div>
+      </div>
+      <div class="dlg-foot">
+        <span class="sp"></span>
+        <button class="btn ghost" data-close>关闭</button>
+        <button class="btn primary" data-close>执行判定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================================================================
+       弹窗 6：温度校准
+       ================================================================== -->
+  <div class="dlg-modal" data-dialog="dlg-calib" data-title="送风机温度校准" data-w="520" data-h="320" data-parent="station" style="display:none">
+    <div class="dlg" style="--dw:520px">
+      <div class="dlg-title"><span class="ic">❄</span>送风机温度校准<span class="sub">当前斜率 0.1</span><span class="winbtns"><i class="cl" data-close>✕</i></span></div>
+      <div class="dlg-body">
+        <div class="card" style="background:var(--panel2);padding:12px 14px;margin-bottom:12px">
+          <div class="row"><span class="tiny muted">上位机当前</span><span class="sp"></span><b class="mono" style="font-size:18px">22.18 <span style="font-size:10px">°C</span></b></div>
+        </div>
+        <div class="formrow" style="margin-bottom:6px"><label>屏显真值</label><div class="tin mono" style="border-color:var(--primary)">22.2</div></div>
+        <div class="tiny muted" style="padding-left:94px">以控制屏显示为准，输入后自动反推新斜率</div>
+        <div class="hr"></div>
+        <div class="row"><span class="stline plain"><i class="dot"></i>容差 5%，抄错会提示失败</span></div>
+      </div>
+      <div class="dlg-foot">
+        <span class="sp"></span>
+        <button class="btn ghost" data-close>取消</button>
+        <button class="btn primary" data-close>确定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================================================================
+       弹窗 7：全部停止确认（危险）
+       ================================================================== -->
+  <div class="dlg-modal" data-dialog="dlg-estop" data-title="全部停止" data-w="460" data-h="220" data-parent="main" style="display:none">
+    <div class="dlg" style="--dw:460px">
+      <div class="dlg-title" style="background:var(--ng)"><span class="ic">⚠</span>全部停止（急停）<span class="winbtns"><i class="cl" data-close>✕</i></span></div>
+      <div class="dlg-body" style="padding:18px 18px 14px">
+        <div style="font-size:12.5px;line-height:1.9">
+          将停止全部 <b>20 台</b>在测工位，并<b>关闭真空阀与台上电</b>。<br>
+          <span class="muted tiny">完成后需人工复位才能再次启动；快照会保留。</span>
+        </div>
+      </div>
+      <div class="dlg-foot">
+        <span class="sp"></span>
+        <button class="btn ghost" data-close>取消</button>
+        <button class="btn" style="background:var(--ng)" data-close>全部停止</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================================================================
+       弹窗 8：送风机测试
+       ================================================================== -->
+  <div class="dlg-modal" data-dialog="dlg-fan" data-title="送风机通讯测试" data-w="620" data-h="440" data-parent="comm" style="display:none">
+    <div class="dlg" style="--dw:620px">
+      <div class="dlg-title"><span class="ic">❄</span>送风机通讯测试<span class="sub">Modbus TCP · 从主连接读取</span><span class="winbtns"><i class="cl" data-close>✕</i></span></div>
+      <div class="dlg-body">
+        <div class="formrow"><label>IP : 端口</label><div class="tin mono">192.168.1.20 : 502</div><button class="btn ghost sm">重新连接</button></div>
+        <div class="hr"></div>
+        <div class="row" style="gap:10px;margin-bottom:12px">
+          <div class="card" style="flex:1;padding:10px 12px"><div class="k-l tiny muted">当前温度</div><div class="k-v mono" style="font-size:20px">22.2 °C</div></div>
+          <div class="card" style="flex:1;padding:10px 12px"><div class="k-l tiny muted">当前湿度</div><div class="k-v mono" style="font-size:20px">45.2 %RH</div></div>
+          <div class="card" style="flex:1;padding:10px 12px"><div class="k-l tiny muted">运行状态</div><div class="k-v" style="font-size:16px;color:var(--ok)">运行中</div></div>
+        </div>
+        <div class="row" style="gap:8px">
+          <button class="btn ghost sm">阈值运行</button>
+          <button class="btn ghost sm">阈值停止</button>
+          <button class="btn ghost sm">读取状态</button>
+          <span class="sp"></span>
+          <span class="tiny muted">每 2s 轮询缓存</span>
+        </div>
+        <div class="hr"></div>
+        <div class="tiny muted">参数在系统设置 → 冷却送风机中修改；此处只做通讯与启停验证。</div>
+      </div>
+      <div class="dlg-foot">
+        <span class="sp"></span>
+        <button class="btn ghost" data-close>关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================================================================
+       弹窗 9：端口映射可视化
+       ================================================================== -->
+  <div class="dlg-modal" data-dialog="dlg-io-map" data-title="端口映射可视化" data-w="760" data-h="540" data-parent="comm" style="display:none">
+    <div class="dlg" style="--dw:760px">
+      <div class="dlg-title"><span class="ic">⇄</span>端口映射可视化<span class="sub">静态配置 · 执行时生效</span><span class="winbtns"><i class="cl" data-close>✕</i></span></div>
+      <div class="dlg-body" style="display:flex;flex-direction:column;gap:10px">
+        <div class="row" style="gap:8px">
+          <span class="tiny muted">目标端口</span><div class="tin sel" style="width:180px">Y220 预留输出-0</div>
+          <span class="tiny muted">源端口</span><div class="tin sel" style="width:150px">全部输出</div>
+          <span class="sp"></span>
+          <span class="tiny muted">源 72 · 目标 16 · 已映射 3</span>
+        </div>
+
+        <div class="mapcanvas">
+          <div class="mapcol">
+            <span class="mapt">源输出</span>
+            <div class="mapnode on">Y006 台上电-6</div>
+            <div class="mapnode on">Y007 真空阀-7</div>
+            <div class="mapnode on">Y012 台上电-12</div>
+            <div class="mapnode">Y020 台上电-20</div>
+            <div class="mapnode">Y030 真空阀-30</div>
+            <div class="mapnode dim">… 共 72 路</div>
+          </div>
+          <svg class="mapedge" viewBox="0 0 260 240" preserveAspectRatio="none">
+            <path d="M4 46 H256" class="me"></path>
+            <path d="M4 80 H256" class="me"></path>
+            <path d="M4 114 H256" class="me"></path>
+          </svg>
+          <div class="mapcol">
+            <span class="mapt">目标预留 DO</span>
+            <div class="mapnode tgt">Y220 映射-1</div>
+            <div class="mapnode tgt">Y221 映射-2</div>
+            <div class="mapnode tgt">Y222 映射-3</div>
+            <div class="mapnode dim">Y223 ~ Y237 空闲</div>
+          </div>
+        </div>
+
+        <div class="card" style="padding:0;overflow:hidden">
+          <div class="card-h" style="padding:7px 10px;margin:0;border-bottom:1px solid var(--border)"><b>映射清单（3）</b><span class="sp"></span><span class="tiny muted">Y006→Y220 · Y007→Y221 · Y012→Y222</span></div>
+          <table class="tbl">
+            <thead><tr><th>源</th><th>目标</th><th>来源</th><th style="width:34px"></th></tr></thead>
+            <tbody>
+              <tr><td class="mono">Y006 台上电-6</td><td class="mono">Y220</td><td>现场接线</td><td><button class="icon-btn rowmore" title="删除映射">✕</button></td></tr>
+              <tr><td class="mono">Y007 真空阀-7</td><td class="mono">Y221</td><td>现场接线</td><td><button class="icon-btn rowmore" title="删除映射">✕</button></td></tr>
+              <tr><td class="mono">Y012 台上电-12</td><td class="mono">Y222</td><td>现场接线</td><td><button class="icon-btn rowmore" title="删除映射">✕</button></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="dlg-foot">
+        <span class="footnote">一个目标只允许一个源</span><span class="sp"></span>
+        <button class="btn ghost" data-close>取消</button>
+        <button class="btn primary" data-close>保存并生效</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================================================================
+       弹窗 10：版本说明
+       ================================================================== -->
+  <div class="dlg-modal" data-dialog="dlg-version" data-title="版本说明" data-w="500" data-h="340" data-parent="license" style="display:none">
+    <div class="dlg" style="--dw:500px">
+      <div class="dlg-title"><span class="ic">◆</span>版本说明<span class="winbtns"><i class="cl" data-close>✕</i></span></div>
+      <div class="dlg-body">
+        <div class="row" style="margin-bottom:10px"><b style="font-size:14px">烧屏测试控制中心</b><span class="sp"></span><span class="st info">V2.0.9</span></div>
+        <div class="tiny muted mono" style="margin-bottom:10px">构建 2026-11-16 · Release · 未混淆</div>
+        <div class="hr"></div>
+        <div class="tiny muted" style="line-height:1.9">
+          本次更新：<br>
+          · 超温与真空蜂鸣拆成两路独立硬件，互不合并<br>
+          · 两路蜂鸣开关进工艺策略，接没接由现场决定<br>
+          · 报警只提醒、不联停，故障台单独退出
+        </div>
+        <div class="hr"></div>
+        <div class="row"><span class="tiny muted">授权状态</span><span class="sp"></span><span class="st ok"><i class="dot"></i>已激活 · 永久</span></div>
+      </div>
+      <div class="dlg-foot">
+        <span class="sp"></span>
+        <button class="btn primary" data-close>确定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================================================================
+       弹窗 11：删除确认（通用危险操作）
+       ================================================================== -->
+  <div class="dlg-modal" data-dialog="dlg-confirm-del" data-title="确认删除" data-w="440" data-h="210" data-parent="recipe" style="display:none">
+    <div class="dlg" style="--dw:440px">
+      <div class="dlg-title" style="background:var(--ng)"><span class="ic">⚠</span>确认删除<span class="sub">不可撤销</span><span class="winbtns"><i class="cl" data-close>✕</i></span></div>
+      <div class="dlg-body" style="padding:18px 18px 14px">
+        <div style="font-size:12.5px;line-height:1.9">
+          确定删除选中的 <b>1 条</b>？<br>
+          <span class="muted tiny">删除后引用它的工位会回退到全局默认，历史记录不受影响。</span>
+        </div>
+      </div>
+      <div class="dlg-foot">
+        <span class="sp"></span>
+        <button class="btn ghost" data-close>取消</button>
+        <button class="btn" style="background:var(--ng)" data-close>删除</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ============================================================================
+   设计稿工作台运行时（原生 JS，无依赖，离线可用）
+   ----------------------------------------------------------------------------
+   职责：页面切换 / 弹窗 / 方案与明暗切换 / 缩放 / 左栏树 / 总览 / 跳转图 / 说明栏
+   页面内容本身不需要写任何 JS —— 全部由 data-* 属性驱动。
+   ========================================================================== */
+(function () {
+  'use strict';
+
+  var html = document.documentElement;
+  var stage = document.getElementById('stage');
+  var modalLayer = document.getElementById('modalLayer');
+  var navList = document.getElementById('navList');
+  var statebtns = document.getElementById('statebtns');
+  var zoomVal = document.getElementById('zoomVal');
+  var crumbGroup = document.getElementById('crumbGroup');
+  var crumbPage = document.getElementById('crumbPage');
+  var inspBody = document.getElementById('inspBody');
+
+  var pages = Array.prototype.slice.call(document.querySelectorAll('.page'));
+  var dialogs = Array.prototype.slice.call(document.querySelectorAll('[data-dialog]'));
+  var current = null;      // 当前页面 id
+  var currentDialog = null;
+  var view = 'stage';
+  var zoom = 1;
+  var manualZoom = false;  // 用户手动缩放过就不再自动适应
+
+  // 方案默认明暗：A/E 天生深色，B/C/D 天生浅色
+  var VAR_SCHEME = { a: 'dark', b: 'light', c: 'light', d: 'light', e: 'dark' };
+  var VAR_NAME = { a: 'A 深夜中控', b: 'B 极简留白', c: 'C 渐变活力', d: 'D 高密度灰蓝', e: 'E 暗夜霓虹' };
+
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+  function pageById(id) { return pages.filter(function (p) { return p.dataset.page === id; })[0]; }
+  function dialogById(id) { return dialogs.filter(function (d) { return d.dataset.dialog === id; })[0]; }
+
+  /* ---------------------------------------------------------------- 页面切换 */
+  function switchPage(id, opts) {
+    opts = opts || {};
+    var p = pageById(id);
+    if (!p) { console.warn('[mockup] 页面不存在：' + id); return; }
+    current = id;
+
+    pages.forEach(function (x) { x.classList.toggle('active', x === p); });
+
+    // 强制 reflow 让入场动画每次都能重播
+    if (html.dataset.motion !== 'off' && !opts.silent) {
+      p.style.animation = 'none';
+      void p.offsetWidth;
+      p.style.animation = '';
+    }
+
+    $$('.sb-item').forEach(function (b) { b.classList.toggle('on', b.dataset.nav === id); });
+
+    // 页面级状态按钮
+    var states = (p.dataset.states || 'default').split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+    // 切页时上一个页面的状态可能在新页面不存在，统一回落到 default
+    if (states.indexOf(html.dataset.state) < 0) html.dataset.state = 'default';
+    statebtns.innerHTML = '';
+    if (states.length > 1) {
+      states.forEach(function (s) {
+        var b = document.createElement('button');
+        b.textContent = ({ default: '默认', empty: '空态', loading: '加载', error: '错误', denied: '无权限' })[s] || s;
+        b.dataset.state = s;
+        b.classList.toggle('on', html.dataset.state === s);
+        b.addEventListener('click', function () { setState(s); });
+        statebtns.appendChild(b);
+      });
+      statebtns.style.display = '';
+    } else {
+      statebtns.style.display = 'none';
+      html.dataset.state = 'default';
+    }
+    // 无论单状态还是多状态，都必须落一次显示规则，
+    // 否则多状态页面的 .state-block 会一直停在 CSS 的 display:none（V1 实测整页空白）
+    applyState();
+
+    crumbGroup.textContent = p.dataset.group || '—';
+    crumbPage.textContent = p.dataset.title || id;
+
+    renderInspector(p);
+    if (!manualZoom) fitPage();
+    stage.scrollTop = 0;
+    stage.scrollLeft = 0;
+    syncUrl();
+  }
+
+  /* ---------------------------------------------------------------- 状态切换 */
+  function setState(name) {
+    html.dataset.state = name;
+    applyState();
+    $$('#statebtns button').forEach(function (b) { b.classList.toggle('on', b.dataset.state === name); });
+    syncUrl();
+  }
+  function applyState() {
+    var cur = html.dataset.state || 'default';
+    // 只处理当前激活页，避免总览缩略图被状态影响
+    pages.forEach(function (p) {
+      var on = p.classList.contains('active');
+      $$('.state-block', p).forEach(function (b) {
+        // data-display 声明该块正常显示时的 display 值：
+        // contents 用于让 KPI/表格直接成为 flex 子项，flex 用于占满剩余高度
+        var disp = b.dataset.display || 'block';
+        b.style.display = (on && b.dataset.for === cur) ? disp : 'none';
+      });
+    });
+  }
+
+  /* ---------------------------------------------------------------- 弹窗 */
+  function openDialog(id) {
+    var d = dialogById(id);
+    if (!d) { console.warn('[mockup] 弹窗不存在：' + id); return; }
+    var parent = d.dataset.parent || current;
+    if (parent && pageById(parent) && parent !== current) switchPage(parent, { silent: true });
+
+    dialogs.forEach(function (x) {
+      x.style.display = (x === d) ? '' : 'none';
+      x.classList.toggle('active', x === d);
+    });
+    modalLayer.classList.add('open');
+    currentDialog = id;
+    renderInspector(null, d);
+    syncUrl();
+  }
+  function closeDialog() {
+    modalLayer.classList.remove('open');
+    dialogs.forEach(function (x) { x.classList.remove('active'); });
+    currentDialog = null;
+    if (current) renderInspector(pageById(current));
+    syncUrl();
+  }
+
+  /* ---------------------------------------------------------------- 缩放 */
+  function applyZoom() {
+    var p = pageById(current);
+    if (!p) return;
+    p.style.setProperty('--zoom', zoom);
+    zoomVal.textContent = Math.round(zoom * 100) + '%';
+  }
+  function fitPage() {
+    var p = pageById(current);
+    if (!p) return;
+    var pw = parseFloat(p.dataset.w) || 1440;
+    var avail = stage.clientWidth - 44;
+    zoom = Math.min(1, Math.max(0.2, avail / pw));
+    applyZoom();
+  }
+  function setZoom(z) {
+    zoom = Math.min(2, Math.max(0.2, z));
+    manualZoom = true;
+    applyZoom();
+  }
+
+  /* ---------------------------------------------------------------- 左栏树 */
+  function buildNav() {
+    var kw = (document.getElementById('navSearch').value || '').trim().toLowerCase();
+    navList.innerHTML = '';
+    var groups = {};
+    var order = [];
+    pages.forEach(function (p) {
+      var g = p.dataset.group || '未分组';
+      if (!groups[g]) { groups[g] = []; order.push(g); }
+      groups[g].push({ kind: 'page', el: p });
+    });
+    dialogs.forEach(function (d) {
+      var g = '弹窗';
+      if (!groups[g]) { groups[g] = []; order.push(g); }
+      groups[g].push({ kind: 'dialog', el: d });
+    });
+
+    var shown = 0;
+    order.forEach(function (g) {
+      var items = groups[g].filter(function (it) {
+        var title = it.el.dataset.title || it.el.dataset.page || it.el.dataset.dialog || '';
+        return !kw || title.toLowerCase().indexOf(kw) >= 0 || g.toLowerCase().indexOf(kw) >= 0;
+      });
+      if (!items.length) return;
+      var head = document.createElement('div');
+      head.className = 'sb-group';
+      head.innerHTML = '<span>' + g + '</span><span class="n">' + items.length + '</span>';
+      navList.appendChild(head);
+      items.forEach(function (it) {
+        var title = it.el.dataset.title || it.el.dataset.page || it.el.dataset.dialog;
+        var b = document.createElement('button');
+        b.className = 'sb-item' + (it.kind === 'dialog' ? ' is-dlg' : '');
+        b.dataset.nav = it.el.dataset.page || it.el.dataset.dialog;
+        b.innerHTML = '<span class="ic">' + (it.kind === 'dialog' ? '▣' : '▪') + '</span>' +
+                      '<span class="t">' + title + '</span>' +
+                      '<span class="sz">' + (it.kind === 'dialog' ? (it.el.dataset.w || '') + 'px' : (it.el.dataset.w || '') + '×' + (it.el.dataset.h || '')) + '</span>';
+        b.addEventListener('click', function () {
+          if (it.kind === 'dialog') { openDialog(it.el.dataset.dialog); }
+          else { switchPage(it.el.dataset.page); }
+        });
+        navList.appendChild(b);
+        shown++;
+      });
+    });
+    if (!shown) navList.innerHTML = '<div class="sb-empty">没有匹配的页面</div>';
+  }
+
+  /* ---------------------------------------------------------------- 右栏说明 */
+  function renderInspector(page, dlg) {
+    var el = dlg || page;
+    if (!el) { inspBody.innerHTML = ''; return; }
+    var isDlg = !!dlg;
+    var title = el.dataset.title || '';
+    var id = el.dataset.page || el.dataset.dialog || '';
+    var meta = isDlg
+      ? ('弹窗 · ' + (el.dataset.w || '?') + 'px · ' + (el.dataset.parent || current || ''))
+      : ((el.dataset.w || '?') + '×' + (el.dataset.h || '?') + ' · ' + (VAR_NAME[html.dataset.variant] || '') + ' · ' + (html.dataset.scheme === 'dark' ? '深色' : '浅色'));
+    var points = (el.dataset.points || '').split('|').filter(Boolean);
+    var galaxy = (el.dataset.galaxy || '').split(',').filter(Boolean);
+
+    // 当前页所有可跳转/可开弹窗的元素 -> 右栏"交互与跳转"（同目标只留一条）
+    var jumps = [];
+    var seenJump = {};
+    function pushJump(type, to, label) {
+      var k = type + '>' + to;
+      if (!to || seenJump[k]) return;
+      seenJump[k] = 1;
+      jumps.push({ type: type, to: to, label: label });
+    }
+    $$('[data-go]', el).forEach(function (x) {
+      pushJump('page', x.dataset.go, (x.textContent || '').trim().slice(0, 18));
+    });
+    if (isDlg) {
+      var parentPage = pageById(el.dataset.parent || '');
+      if (parentPage) pushJump('page', parentPage.dataset.page, '背景页：' + parentPage.dataset.title);
+    } else {
+      $$('[data-open]', el).forEach(function (x) {
+        pushJump('dialog', x.dataset.open, (x.textContent || '').trim().slice(0, 18));
+      });
+    }
+
+    var h = '';
+    h += '<div class="insp-kicker">' + (isDlg ? 'Dialog' : 'Page') + '</div>';
+    h += '<div class="insp-title">' + title + '</div>';
+    h += '<div class="insp-meta">' + meta + '</div>';
+    if (el.dataset.desc) h += '<div class="insp-sec"><h5>说明</h5><p>' + el.dataset.desc + '</p></div>';
+    if (points.length) {
+      h += '<div class="insp-sec"><h5>设计要点</h5><ul>' + points.map(function (p) { return '<li>' + p + '</li>'; }).join('') + '</ul></div>';
+    }
+    if (jumps.length) {
+      h += '<div class="insp-sec"><h5>交互与跳转</h5>';
+      jumps.forEach(function (j) {
+        h += '<button class="insp-jump" data-jump-type="' + j.type + '" data-jump-to="' + j.to + '">' +
+             '<span>' + (j.type === 'dialog' ? '▣' : '→') + '</span><span>' + (j.label || j.to) + '</span>' +
+             '<span class="to">' + j.to + '</span></button>';
+      });
+      h += '</div>';
+    }
+    if (galaxy.length) {
+      h += '<div class="insp-sec"><h5>galaxy 参考分类</h5><div class="insp-chips">' +
+           galaxy.map(function (g) { return '<span class="insp-chip">' + g + '</span>'; }).join('') + '</div></div>';
+    }
+    h += '<div class="insp-sec"><h5>操作</h5><div class="insp-chips">' +
+         '<span class="insp-chip">' + (html.dataset.scheme === 'dark' ? '深色' : '浅色') + '</span>' +
+         '<span class="insp-chip">' + (VAR_NAME[html.dataset.variant] || '') + '</span>' +
+         '<span class="insp-chip">' + (html.dataset.motion === 'off' ? '动效关' : '动效开') + '</span></div></div>';
+    inspBody.innerHTML = h;
+
+    $$('.insp-jump', inspBody).forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (b.dataset.jumpType === 'dialog') openDialog(b.dataset.jumpTo);
+        else { closeDialog(); switchPage(b.dataset.jumpTo); }
+      });
+    });
+  }
+
+  /* ---------------------------------------------------------------- 视图切换 */
+  function setView(v) {
+    view = v;
+    $$('#viewbtns button').forEach(function (b) { b.classList.toggle('on', b.dataset.view === v); });
+    $$('.view').forEach(function (x) { x.classList.remove('on'); });
+    if (v === 'stage') { stage.style.display = ''; }
+    else {
+      stage.style.display = 'none';
+      var el = document.getElementById('view-' + v);
+      if (el) el.classList.add('on');
+      if (v === 'overview') buildOverview();
+      if (v === 'flow') buildFlow();
+      if (v === 'spec') buildSpec();
+    }
+    syncUrl();
+  }
+
+  /* ---------------------------------------------------------------- 总览 */
+  function buildOverview() {
+    var grid = document.getElementById('ovGrid');
+    var count = document.getElementById('ovCount');
+    grid.innerHTML = '';
+    var all = pages.concat(dialogs);
+    count.textContent = all.length + ' 个（页面 ' + pages.length + ' · 弹窗 ' + dialogs.length + '）';
+
+    all.forEach(function (el) {
+      var isDlg = el.hasAttribute('data-dialog');
+      var title = el.dataset.title || '';
+      var w = parseFloat(el.dataset.w) || 1440;
+      var h = parseFloat(el.dataset.h) || (isDlg ? 220 : 900);
+      var card = document.createElement('div');
+      card.className = 'ov-card';
+      card.style.cursor = 'pointer';
+      var frameW = 440;                       // 两列布局下卡片的可用内容宽（保守值，居中显示）
+      var z = Math.min(1, frameW / w);
+      // 卡片高度按页面真实比例算，保证整页完整可见（最多 430px，超长页面裁切）
+      var frameH = Math.min(430, Math.round(h * z) + 18);
+
+      var head = '<div class="ov-head"><b>' + title + '</b><span class="sz">' + (isDlg ? w + 'px' : w + '×' + (el.dataset.h || '?')) + '</span></div>';
+      var body;
+      if (isDlg) {
+        var clone = el.querySelector('.dlg').cloneNode(true);
+        clone.style.setProperty('--dw', w + 'px');
+        clone.style.margin = '0 auto';
+        body = '<div class="ov-frame" style="height:' + frameH + 'px;align-items:flex-start"><div class="ov-inner" style="zoom:' + z.toFixed(3) + '">' + clone.outerHTML + '</div></div>';
+      } else {
+        var cp = el.cloneNode(true);
+        cp.classList.add('active');
+        cp.style.setProperty('--zoom', '1');
+        cp.style.width = w + 'px';
+        cp.style.height = h + 'px';
+        // 克隆页在原页面非激活时，state-block 内联 display 是 none，需要手动恢复默认态
+        $$('.state-block', cp).forEach(function (b) {
+          b.style.display = (b.dataset.for === 'default') ? (b.dataset.display || 'block') : 'none';
+        });
+        body = '<div class="ov-frame" style="height:' + frameH + 'px;align-items:flex-start"><div class="ov-inner" style="zoom:' + z.toFixed(3) + '">' + cp.outerHTML + '</div></div>';
+      }
+      card.innerHTML = head + body +
+        '<div class="ov-foot"><span class="ov-tag">' + (isDlg ? '弹窗' : (el.dataset.group || '页面')) + '</span>' +
+        (el.dataset.galaxy ? '<span class="ov-tag">' + el.dataset.galaxy.split(',')[0] + '</span>' : '') +
+        (el.dataset.states && el.dataset.states.indexOf(',') > 0 ? '<span class="ov-tag">' + el.dataset.states.split(',').length + ' 状态</span>' : '') +
+        '</div>';
+      card.addEventListener('click', function () {
+        if (isDlg) { setView('stage'); openDialog(el.dataset.dialog); }
+        else { setView('stage'); switchPage(el.dataset.page); }
+      });
+      grid.appendChild(card);
+    });
+  }
+
+  /* ---------------------------------------------------------------- 跳转关系图 */
+  function buildFlow() {
+    var wrap = document.getElementById('flowWrap');
+    var svg = document.getElementById('flowSvg');
+    $$('.fl-node,.fl-col-h', wrap).forEach(function (n) { n.remove(); });
+
+    var groups = [];
+    pages.forEach(function (p) {
+      var g = p.dataset.group || '未分组';
+      if (groups.indexOf(g) < 0) groups.push(g);
+    });
+    // 没有 parent 的弹窗兜底成独立列；有 parent 的弹窗跟父页同列，避免跨列长线
+    var orphans = dialogs.filter(function (d) { return !pageById(d.dataset.parent); });
+    if (orphans.length) groups.push('弹窗');
+
+    var COL_W = 180, COL_GAP = 56, ROW_H = 58, ROW_GAP = 14, TOP = 34, LEFT = 6;
+    var pos = {};
+
+    groups.forEach(function (g, ci) {
+      var x = LEFT + ci * (COL_W + COL_GAP);
+      var head = document.createElement('div');
+      head.className = 'fl-col-h';
+      head.textContent = g;
+      head.style.left = x + 'px';
+      head.style.top = '4px';
+      wrap.appendChild(head);
+
+      // 本列节点：每个页面后面紧跟它的弹窗（同列相邻，连线短且不会跨过其它节点）；
+      // 组内页面仍按声明顺序排，"父页在下、弹窗堆列尾"会把父子连线拉成跨节点长线。
+      var items = [];
+      pages.filter(function (p) { return (p.dataset.group || '未分组') === g; }).forEach(function (p) {
+        items.push(p);
+        dialogs.forEach(function (d) {
+          if (pageById(d.dataset.parent) === p) items.push(d);
+        });
+      });
+      // 没有 parent 的孤儿弹窗兜底进本列尾部，避免凭空消失
+      if (g === '弹窗') {
+        dialogs.forEach(function (d) { if (!pageById(d.dataset.parent)) items.push(d); });
+      }
+      items.forEach(function (el, ri) {
+        var y = TOP + ri * (ROW_H + ROW_GAP);
+        var isDlg = el.hasAttribute('data-dialog');
+        var id = el.dataset.page || el.dataset.dialog;
+        var node = document.createElement('div');
+        node.className = 'fl-node' + (isDlg ? ' is-dlg' : '') + (id === current ? ' on' : '');
+        node.style.left = x + 'px';
+        node.style.top = y + 'px';
+        node.dataset.fl = id;
+        node.innerHTML = '<b>' + (el.dataset.title || id) + '</b><span>' +
+          (isDlg ? '弹窗 · ' + (el.dataset.w || '?') + 'px' : (el.dataset.w || '?') + '×' + (el.dataset.h || '?')) + '</span>';
+        node.addEventListener('click', function () {
+          if (isDlg) { setView('stage'); openDialog(id); }
+          else { setView('stage'); switchPage(id); }
+        });
+        wrap.appendChild(node);
+        pos[id] = { x: x, y: y, w: COL_W, h: ROW_H, isDlg: isDlg, col: ci };
+      });
+    });
+
+    // 汇总所有跳转边（去重）。只画"前进路径"：目标列在源列右侧的边；
+    // 返回主界面、关闭弹窗这类回边不画线 —— 否则长线穿过所有节点，图会变成蜘蛛网。
+    var edges = [];
+    var seen = {};
+    function addEdge(from, to, kind) {
+      var k = from + '>' + to + '>' + kind;
+      if (seen[k] || !pos[from] || !pos[to]) return;
+      // 反向边不画（返回/关闭是常识）；同列只画向下的边（弹窗挂在父页下方）
+      if (pos[to].x < pos[from].x) return;
+      if (pos[to].x === pos[from].x && pos[to].y <= pos[from].y) return;
+      seen[k] = 1;
+      edges.push({ from: from, to: to, kind: kind });
+    }
+    pages.forEach(function (p) {
+      var from = p.dataset.page;
+      $$('[data-go]', p).forEach(function (x) { addEdge(from, x.dataset.go, 'page'); });
+      $$('[data-open]', p).forEach(function (x) { addEdge(from, x.dataset.open, 'dialog'); });
+    });
+
+    var maxY = 0;
+    Object.keys(pos).forEach(function (k) { maxY = Math.max(maxY, pos[k].y + pos[k].h); });
+    // 跨两列以上的边要走下方通道，通道数量决定画布需要多高
+    var laneCount = edges.filter(function (e) { return pos[e.to].col - pos[e.from].col >= 2; }).length;
+    wrap.style.height = (maxY + 46 + laneCount * 14) + 'px';
+
+    var laneSeq = 0;
+    var paths = edges.map(function (e) {
+      var a = pos[e.from], b = pos[e.to];
+      // 同列：紧邻则垂直短曲线；隔了节点就从右侧列间隙绕过去
+      if (a.col === b.col) {
+        var gapY = b.y - (a.y + a.h);
+        if (gapY < 40) {
+          var vx = a.x + a.w / 2;
+          return 'M' + vx + ' ' + (a.y + a.h) + ' C' + vx + ' ' + (a.y + a.h + 14) + ',' +
+                 (b.x + b.w / 2) + ' ' + (b.y - 14) + ',' + (b.x + b.w / 2) + ' ' + b.y;
+        }
+        var gx = a.x + a.w + 16;
+        var gy1 = a.y + a.h / 2, gy2 = b.y + b.h / 2;
+        return 'M' + (a.x + a.w) + ' ' + gy1 + ' C' + gx + ' ' + gy1 + ',' + gx + ' ' + gy2 + ',' + (b.x + b.w) + ' ' + gy2;
+      }
+      // 跨两列以上：从源节点右缘出，沿列间空隙下到下方通道，横穿后再上到目标左缘。
+      // 用直角折线而不是贝塞尔：多条长边并排时弧线会互相缠成一团，折线像总线，读得清。
+      if (b.col - a.col >= 2) {
+        var laneY = maxY + 30 + (laneSeq++) * 14;
+        var sx = a.x + a.w, sy = a.y + a.h / 2;
+        var tx = b.x, ty = b.y + b.h / 2;
+        var gx1 = a.x + a.w + 22, gx2 = b.x - 22;
+        return 'M' + sx + ' ' + sy + ' H' + gx1 + ' V' + laneY + ' H' + gx2 + ' V' + ty + ' H' + tx;
+      }
+      var x1 = a.x + a.w, y1 = a.y + a.h / 2;
+      var x2 = b.x, y2 = b.y + b.h / 2;
+      var cx = Math.max(30, (x2 - x1) / 2);
+      return 'M' + x1 + ' ' + y1 + ' C' + (x1 + cx) + ' ' + y1 + ',' + (x2 - cx) + ' ' + y2 + ',' + x2 + ' ' + y2;
+    });
+    var defs = '<defs>' +
+      '<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#3e8bff"/></marker>' +
+      '<marker id="ahd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#c084fc"/></marker>' +
+      '</defs>';
+    var pathHtml = edges.map(function (e, i) {
+      var dashed = e.kind !== 'page';
+      return '<path d="' + paths[i] + '" fill="none" stroke-linejoin="round" stroke="' + (dashed ? '#c084fc' : '#3e8bff') +
+             '" stroke-width="1.6" stroke-opacity="' + (dashed ? '.55' : '.7') + '"' +
+             (dashed ? ' stroke-dasharray="5 4"' : '') +
+             ' marker-end="url(#' + (dashed ? 'ahd' : 'ah') + ')"/>';
+    }).join('');
+    svg.innerHTML = defs + pathHtml;
+  }
+
+  /* ---------------------------------------------------------------- 规范 Token */
+  function buildSpec() {
+    var cs = getComputedStyle(html);
+    var keys = ['--primary', '--primary2', '--bg', '--panel', '--panel2', '--border', '--fg', '--muted',
+                '--ok', '--warn', '--ng', '--radius', '--btnradius', '--gap', '--pad', '--fs'];
+    var h = '';
+    keys.forEach(function (k) {
+      var v = cs.getPropertyValue(k).trim();
+      var isColor = v && (v.charAt(0) === '#' || v.indexOf('rgb') === 0);
+      h += '<span class="k">' + k + '</span>' +
+           '<span class="sw" style="' + (isColor ? 'background:' + v : 'background:#1a2331') + '"></span>' +
+           '<span class="v">' + v + '</span>';
+    });
+    document.getElementById('tokList').innerHTML = h;
+    buildCardSpec();
+    buildMapping();
+  }
+
+  /* ---------------------------------------------------------------- 卡片规范
+     参数表与"本方案卡片气质"都由当前 computed Token 现算：
+     切方案/切明暗时数字跟着变，评审看到的是这套方案真实的卡片参数，不是一段写死的说明。 */
+  var CARD_MOOD = {
+    a: '描边 + 顶缘高光 + 轻投影：工业仪表气质，深色下层次最清楚。',
+    b: '无高光、近乎无投影：纸面极简，靠留白与 1px 细线分块。',
+    c: '大圆角 + 柔和投影：圆润亲和，适合对外演示与触屏操作。',
+    d: '无高光无投影、内边距收紧：接近表格的密度，一屏信息最多。',
+    e: '青色高光 + 发光边：霓虹气质，深色最佳，浅色自动收敛。'
+  };
+
+  function buildCardSpec() {
+    var cs = getComputedStyle(html);
+    function v(k) { return cs.getPropertyValue(k).trim(); }
+    function num(k, dflt) { var n = parseFloat(v(k)); return isNaN(n) ? dflt : n; }
+
+    var r = num('--card-r', 10);
+    var pad = num('--card-pad', 16);
+    var gap = num('--card-gap', 14);
+    var fs = num('--fs', 13);
+    var rows = [
+      ['描边', '1px solid var(--card-line)'],
+      ['圆角', r + 'px（内嵌分区 ' + Math.max(0, r - 4) + 'px）'],
+      ['内边距', pad + 'px（紧凑 ' + Math.max(0, pad - 4) + 'px）'],
+      ['卡间距', gap + 'px（= --card-gap）'],
+      ['头部', '图标块 20×20 · 标题 12.5/700 · 副标题 10.5'],
+      ['正文', fs + 'px · 行高 1.6 · 数字等宽 tabular-nums'],
+      ['顶缘高光', 'inset 0 1px 0 ' + v('--card-hi')],
+      ['悬停', '上移 1px + 边框提亮 + 轻投影'],
+      ['卡脚', '负 margin 通栏 · panel2 底 · 10.5px'],
+      ['语义条', '左缘 3px（.rail）/ 顶线 3px（.top）']
+    ];
+    var list = document.getElementById('cardParamList');
+    if (list) {
+      list.innerHTML = rows.map(function (row) {
+        return '<span class="k">' + escHtml(row[0]) + '</span>' +
+               '<span class="v">' + escHtml(row[1]) + '</span>';
+      }).join('');
+    }
+
+    var mood = document.getElementById('cardMood');
+    if (mood) {
+      var vid = html.dataset.variant || 'a';
+      mood.innerHTML =
+        '<b style="color:var(--fg)">' + (VAR_NAME[vid] || vid) + '</b> · ' + (CARD_MOOD[vid] || '') +
+        '<br>卡片规则本身不随方案变：三段结构、6 / 9 / 14 三档间距、单一语义色 —— 换方案只换气质。';
+    }
+  }
+
+  /* ---------------------------------------------------------------- 落地映射（两栈）
+     设计稿与目标技术栈无关，但"怎么落地"必须给两套：WinForms（GDI+/SunnyUI）与 WPF（XAML）。
+     映射表的值全部从当前方案的 computed Token 实时取，所以切方案/切明暗时两边代码同步变，
+     评审时可以直接指着说"这套方案在你们项目里就是这几个常量"。 */
+  var STACK_NAME = { winforms: 'WinForms', wpf: 'WPF' };
+
+  function escHtml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function hexToRgb(h) {
+    h = (h || '').trim();
+    if (h.charAt(0) !== '#') return null;
+    if (h.length === 4) h = '#' + h[1] + h[1] + h[2] + h[2] + h[3] + h[3];
+    if (h.length !== 7) return null;
+    return [parseInt(h.substr(1, 2), 16), parseInt(h.substr(3, 2), 16), parseInt(h.substr(5, 2), 16)];
+  }
+
+  function buildMapping() {
+    var cs = getComputedStyle(html);
+    function v(k) { return cs.getPropertyValue(k).trim(); }
+    function num(k, dflt) { var n = parseFloat(v(k)); return isNaN(n) ? dflt : n; }
+
+    var primary = v('--primary');
+    var rgb = hexToRgb(primary);
+    var rgbTxt = rgb ? rgb.join(',') : primary;
+    var fs = num('--fs', 13);
+    var pt = (fs * 0.75).toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+    var radius = num('--radius', 10);
+    var btnR = num('--btnradius', 8);
+    var gap = num('--gap', 14);
+    var pad = num('--pad', 16);
+
+    // —— WinForms：GDI+ 自绘 + SunnyUI 混用 ——
+    var wf = [
+      ['--primary', 'Color.FromArgb(' + rgbTxt + ')'],
+      ['--badgegrad', 'new LinearGradientBrush(rect, C1, C2, 45f)'],
+      ['--bg / --panel', 'BackColor：窗体用 bg，卡片用 panel'],
+      ['--border', 'UIPanel.RectColor 或 Pen(1px)'],
+      ['--fg / --muted', 'ForeColor：主文字 / 次文字'],
+      ['--radius', '自绘圆角 r=' + radius + '：GraphicsPath + Region'],
+      ['--btnradius', '按钮圆角 ' + btnR + '（UIPanel.Radius 或自绘）'],
+      ['--gap / --pad', 'Padding ' + gap + ' / ' + pad + '，禁止绝对坐标'],
+      ['--fs', 'Font("Microsoft YaHei UI", ' + pt + 'F)'],
+      ['阴影', '双层 Panel：偏移 2px + 黑 35% 透明'],
+      ['动效', 'Timer 180ms 透明度/位移 + 双缓冲']
+    ];
+
+    // —— WPF：XAML 资源 + ControlTemplate ——
+    var wpf = [
+      ['--primary', '<SolidColorBrush x:Key="PrimaryBrush" Color="' + primary.toUpperCase() + '"/>'],
+      ['--badgegrad', '<LinearGradientBrush StartPoint="0,0" EndPoint="1,1">'],
+      ['--bg / --panel', 'Background="{DynamicResource PanelBrush}"'],
+      ['--border', 'BorderBrush + BorderThickness="1"'],
+      ['--fg / --muted', 'Foreground="{DynamicResource TextBrush}"'],
+      ['--radius', 'CornerRadius="' + radius + '"'],
+      ['--btnradius', 'CornerRadius="' + btnR + '"（ControlTemplate）'],
+      ['--gap / --pad', 'Margin / Thickness：' + gap + ' / ' + pad],
+      ['--fs', 'FontSize="' + fs + '"'],
+      ['阴影', '<DropShadowEffect BlurRadius="22" ShadowDepth="2" Opacity="0.18"/>'],
+      ['动效', 'DoubleAnimation 200ms + CubicEase(EaseOut)']
+    ];
+
+    function render(rows) {
+      return rows.map(function (r) {
+        return '<div class="map-i"><span class="k">' + escHtml(r[0]) + '</span>' +
+               '<span class="v">' + escHtml(r[1]) + '</span></div>';
+      }).join('');
+    }
+    document.getElementById('mapWfList').innerHTML = render(wf);
+    document.getElementById('mapWpfList').innerHTML = render(wpf);
+
+    var isWf = html.dataset.stack !== 'wpf';
+    document.getElementById('mapWf').classList.toggle('is-target', isWf);
+    document.getElementById('mapWpf').classList.toggle('is-target', !isWf);
+    document.getElementById('stackBtn').textContent = STACK_NAME[isWf ? 'winforms' : 'wpf'];
+  }
+
+  function setStack(s) {
+    html.dataset.stack = (s === 'wpf') ? 'wpf' : 'winforms';
+    var isWf = html.dataset.stack !== 'wpf';
+    // 顶栏按钮与映射卡高亮必须立刻同步——不能只在规范视图里更新，
+    // 否则 ?stack=wpf 直达舞台时按钮还显示默认的 WinForms（用户会以为没生效）。
+    document.getElementById('stackBtn').textContent = STACK_NAME[isWf ? 'winforms' : 'wpf'];
+    document.getElementById('mapWf').classList.toggle('is-target', isWf);
+    document.getElementById('mapWpf').classList.toggle('is-target', !isWf);
+    if (view === 'spec') buildSpec();
+    syncUrl();
+  }
+
+  /* ---------------------------------------------------------------- 事件绑定 */
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    var go = t.closest && t.closest('[data-go]');
+    if (go) { e.preventDefault(); closeDialog(); switchPage(go.dataset.go); return; }
+    var op = t.closest && t.closest('[data-open]');
+    if (op) { e.preventDefault(); openDialog(op.dataset.open); return; }
+    var cl = t.closest && t.closest('[data-close]');
+    if (cl) { e.preventDefault(); closeDialog(); return; }
+  });
+
+  modalLayer.addEventListener('click', function (e) {
+    if (e.target === modalLayer) closeDialog();
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { closeDialog(); return; }
+    // 输入框里按左右键是移动光标，不能切页
+    var tag = (e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    if (e.key === 'ArrowRight' && view === 'stage' && !currentDialog) {
+      var i = pages.findIndex(function (p) { return p.dataset.page === current; });
+      if (i >= 0 && i < pages.length - 1) switchPage(pages[i + 1].dataset.page);
+    }
+    if (e.key === 'ArrowLeft' && view === 'stage' && !currentDialog) {
+      var j = pages.findIndex(function (p) { return p.dataset.page === current; });
+      if (j > 0) switchPage(pages[j - 1].dataset.page);
+    }
+  });
+
+  document.querySelectorAll('#viewbtns button').forEach(function (b) {
+    b.addEventListener('click', function () { setView(b.dataset.view); });
+  });
+
+  document.querySelectorAll('#varbtns button').forEach(function (b) {
+    b.addEventListener('click', function () { applyVariant(b.dataset.variant); });
+  });
+
+  document.getElementById('stackBtn').addEventListener('click', function () {
+    setStack(html.dataset.stack === 'wpf' ? 'winforms' : 'wpf');
+  });
+
+  function syncSchemeBtn() {
+    var btn = document.getElementById('schemeBtn');
+    btn.textContent = html.dataset.scheme === 'dark' ? '🌙 深色' : '☀️ 浅色';
+  }
+
+  // 把当前状态写进 URL（?page=&view=&variant=&scheme=&state=&dialog=），
+  // 刷新/分享链接能直接回到同一屏。file:// 下 replaceState 可能受限，静默忽略。
+  function syncUrl() {
+    try {
+      var q = new URLSearchParams(location.search);
+      if (current) q.set('page', current); else q.delete('page');
+      q.set('view', view);
+      q.set('variant', html.dataset.variant);
+      q.set('scheme', html.dataset.scheme);
+      q.set('stack', html.dataset.stack);
+      if (currentDialog) q.set('dialog', currentDialog); else q.delete('dialog');
+      if (html.dataset.state && html.dataset.state !== 'default') q.set('state', html.dataset.state); else q.delete('state');
+      history.replaceState(null, '', location.pathname + '?' + q.toString());
+    } catch (e) { /* file:// 或沙箱环境不支持改写 URL，不影响使用 */ }
+  }
+
+  // 方案切换：套用方案默认明暗；抽成函数供按钮与 URL 参数共用
+  function applyVariant(v) {
+    if (!VAR_SCHEME[v]) return;
+    html.dataset.variant = v;
+    document.querySelectorAll('#varbtns button').forEach(function (x) {
+      x.classList.toggle('on', x.dataset.variant === v);
+    });
+    html.dataset.scheme = VAR_SCHEME[v];
+    syncSchemeBtn();
+    if (current) renderInspector(pageById(current));
+    if (view === 'spec') buildSpec();
+    syncUrl();
+  }
+  document.getElementById('schemeBtn').addEventListener('click', function () {
+    html.dataset.scheme = html.dataset.scheme === 'dark' ? 'light' : 'dark';
+    syncSchemeBtn();
+    if (current) renderInspector(pageById(current));
+    if (view === 'spec') buildSpec();
+  });
+
+  document.getElementById('motionBtn').addEventListener('click', function () {
+    var off = html.dataset.motion === 'off';
+    html.dataset.motion = off ? 'on' : 'off';
+    this.classList.toggle('on', off);
+    this.textContent = off ? '动效 开' : '动效 关';
+  });
+
+  document.getElementById('printBtn').addEventListener('click', function () { window.print(); });
+  document.getElementById('navSearch').addEventListener('input', buildNav);
+  document.getElementById('zoomIn').addEventListener('click', function () { setZoom(zoom + 0.1); });
+  document.getElementById('zoomOut').addEventListener('click', function () { setZoom(zoom - 0.1); });
+  document.getElementById('zoomFit').addEventListener('click', function () { manualZoom = false; fitPage(); });
+
+  document.getElementById('animReplay').addEventListener('click', function () {
+    var p = pageById(current); if (!p) return;
+    p.style.animation = 'none'; void p.offsetWidth; p.style.animation = '';
+  });
+  document.getElementById('animPulse').addEventListener('click', function () {
+    this.style.animation = 'none'; void this.offsetWidth;
+    this.style.animation = 'sPulse .9s ease 2';
+  });
+
+  window.addEventListener('resize', function () {
+    if (!manualZoom) fitPage();
+    if (view === 'flow') buildFlow();
+  });
+
+  /* ---------------------------------------------------------------- 启动 */
+  // 把 data-w/data-h 落到 CSS 变量，页面本体与内部 .app 共用同一尺寸
+  pages.forEach(function (p) {
+    p.style.setProperty('--pw', (p.dataset.w || 1440) + 'px');
+    p.style.setProperty('--ph', (p.dataset.h || 900) + 'px');
+  });
+  buildNav();
+  syncSchemeBtn();
+
+  // URL 直达参数：?variant=c&scheme=light&page=report&state=empty&view=flow&dialog=dlg-confirm
+  var qs = new URLSearchParams(location.search);
+  if (qs.get('variant')) {
+    applyVariant(qs.get('variant'));
+    if (qs.get('scheme') && (qs.get('scheme') === 'dark' || qs.get('scheme') === 'light')) {
+      html.dataset.scheme = qs.get('scheme');
+      syncSchemeBtn();
+    }
+  } else if (qs.get('scheme') === 'dark' || qs.get('scheme') === 'light') {
+    html.dataset.scheme = qs.get('scheme');
+    syncSchemeBtn();
+  }
+
+  var first = pageById(qs.get('page')) || pages[0];
+  if (qs.get('stack')) setStack(qs.get('stack'));
+  if (first) switchPage(first.dataset.page, { silent: true });
+  setView(qs.get('view') || 'stage');
+  if (qs.get('state')) setState(qs.get('state'));
+  if (qs.get('dialog')) openDialog(qs.get('dialog'));
+})();
+</script>
+</body>
+</html>
