@@ -50,44 +50,60 @@ powershell -ExecutionPolicy Bypass -Command "& '.opencode\skills\agingtest-regre
 - 判定标准：退出码 0 = 全绿；输出末尾 `PASS = n FAIL = 0 / ALL PASS`。
   失败时会打印每条失败断言的名称与实际值明细。
 
-## 一点六、发版（混淆加固包）流水线（kaleidoscope V2.11.x 加固链融合）
+## 一点六、发版（混淆加固包）流水线（kaleidoscope V2.11.8 加固链融合 + ConfuserEx 第二层）
 
-- **一键发版**（版本缺省读 `BuildWatermark.ReleaseLabel`，工作区脏默认拒绝；**必须提供签发私钥**）：
-  `powershell -ExecutionPolicy Bypass -File ".opencode\skills\agingtest-regression\scripts\obfuscated_release.ps1" -KeyFile <LicenseSignKey.dat 路径>`
-  （私钥缺省读环境变量 `KX_SIGN_KEY_FILE`，其次 `tools\LicenseIssuer\LicenseSignKey.dat`（已 gitignore）；
-  私钥只在厂商电脑，绝不入库、绝不进包/归档）。
+- **一键发版**（版本缺省读 `BuildWatermark.ReleaseLabel`，工作区脏默认拒绝；**必须提供完整性签名私钥**）：
+  `powershell -ExecutionPolicy Bypass -File ".opencode\skills\agingtest-regression\scripts\obfuscated_release.ps1" -KeyFile <integrity-signing.key 路径>`
+  （私钥缺省读环境变量 `KX_SIGN_KEY_FILE`，其次 `tools\IntegrityKey\integrity-signing.key`（DPAPI、
+  gitignore）；公钥 `tools\IntegrityKey\integrity-pubkey.txt` 入库；与激活码私钥分离；私钥只在
+  厂商电脑，绝不入库、绝不进包/归档）。前置强校验：`ReleaseLabel` 与 `AssemblyFileVersion` 前三段
+  一致（native `-RequireIntegrityVersion` 会拿清单 `VERSION` 与 exe FileVersion 比对）、
+  `Directory.Build.props` 的 `KxIntegrityHeader` 与公钥文件在位、ConfuserEx CLI 在位。
   全流程：前置检查 → Release Rebuild（临时翻 `IsObfuscatedBuild=true`，finally 还原）→
   **库统一混淆入口** `ThirdParty\kaleidoscope\Tools\obfuscate-host.ps1`（Obfuscar 2.2.50，缺失自动从
   nuget 下载并缓存库 `Tools\obfuscar\`）按 `AgingTestSystem\obfuscar.xml` 同批混淆 3 模块：
   `烧屏测试控制中心.exe` + `Kaleidoscope.Core.dll` + `Kaleidoscope.Security.dll`
   （全量改名含 public + Unicode 混淆名 + `HideStrings=true` 字符串加密；脚本内字节视图断言
-  敏感明文消失 / `AgingTestSystem.Models`+`Kaleidoscope.Models` 契约保留 / 无 `KX_DEV_LICENSE`）→
-  组包 + **库加固入口** `ThirdParty\kaleidoscope\Tools\harden-release.ps1`（编 ReleaseGuard 版
-  `KxSecurityNative.dll` 覆盖 plain：反调试 + integrity.dat 自校验；扫描 native 明文；对包顶层
-  全部 dll/exe 生成并签名 `integrity.dat`（`KxSecurityNative.dll` 自动补入；**`exe.config` 不在
-  清单内，现场可改设备参数**）并复核）→ 三项验收 → 归档 → 还原校验。
+  敏感明文消失（含 `IntegrityGuard` 与专属 header `AGINGTESTSYSTEM-INTEGRITY-V1`）/
+  `AgingTestSystem.Models`+`Kaleidoscope.Models` 契约保留 / 无 `KX_DEV_LICENSE`）→
+  **ConfuserEx 1.6.0 第二层** `Tools\confuse-host.ps1`（`-InDir` 混淆输出、`-OutDir` 干净目录、
+  3 模块同批；anti tamper 方法体加密 + constants + ctrl flow + anti ildasm，**不改名**；工具在
+  `ThirdParty\kaleidoscope\Tools\ConfuserEx\Confuser.CLI.exe`，库 gitignore，可用 `-ConfuserExe`）→
+  构建 ReleaseGuard 版 native（`-Configuration Release -ReleaseGuard -OutDir <conf目录> -Force
+  -IntegrityPubKeyB64 <公钥> -IntegrityHeader <header> -RequireIntegrityVersion`；断言
+  `native\KxSecurityNative\obj\obj-Release-guard\kx_integrity_build.h` 的 header/公钥与项目一致）→
+  组包 → **库加固入口** `ThirdParty\kaleidoscope\Tools\harden-release.ps1`（`-SkipNative
+  -AllowRenamedPublicApi -Header <header> -PubKeyB64 <公钥> -Version <ReleaseLabel>`：native 明文
+  扫描；对包顶层全部 dll/exe 签 `integrity.dat`（首行 header、`VERSION <ReleaseLabel>`、12 个
+  受保护文件含 `KxSecurityNative.dll`；**`exe.config` 不在清单内，现场可改设备参数**）并复核；
+  脚本自检清单首行 header 与 VERSION 行）→ 三项验收 → 归档 → 还原校验。
   看到 `发版成功 + 验收全过` 才算成；退出码 1=构建/混淆/加固挂、2=验收挂、3=环境缺（私钥/库工具）、
   4=工作区脏。-DebugPackage 打调试包（不翻标记不混淆不加固、免私钥，产物 `release/<版本>-dbg/`）。
-- **产物**（`release/<版本>-obf/`，gitignore 永不入库）：`包/`（混淆后 exe + Kaleidoscope 两个
-  分层 dll + 未混淆第三方 dll + ReleaseGuard 版 `KxSecurityNative.dll` + 签名 `integrity.dat` +
-  exe.config + 部署说明.txt，无 pdb/源码/旧数据/映射表，整包拷工控机）＋`归档/`（`Mapping.log`
-  原名↔混淆名对照＋`obfuscar.xml`＋pdb＋MD5.txt＋版本.txt 含 git 号与当时工作区 diff；
-  **映射表只留归档，绝不进包**）。
+- **产物**（`release/<版本>-obf/`，gitignore 永不入库）：`包/`（混淆 + ConfuserEx 加固后 exe +
+  Kaleidoscope 两个分层 dll + 未混淆第三方 dll + ReleaseGuard 版 `KxSecurityNative.dll` + 签名
+  `integrity.dat` + exe.config + 部署说明.txt，无 pdb/源码/旧数据/映射表，整包拷工控机）＋`归档/`
+  （`Mapping.log` 原名↔混淆名对照＋`confuser.log`＋`integrity-pubkey.txt`＋`obfuscar.xml`＋pdb＋
+  MD5.txt＋版本.txt 含 header/公钥/git 号与当时工作区 diff；**映射表只留归档，绝不进包**）。
 - **三项验收**（挂任何一项都不许发，`tests/ObfuscationAcceptance.cs` 在发布包副本上跑）：
   - A 产物验收：`jit` 对 3 个混淆模块全部方法 `RuntimeHelpers.PrepareMethod` 要求
-    `BAD_METHODS=0`（防旧版 HideStrings 坏 IL 事故）；`behavior` 验包纪律（无 pdb/Mapping）＋
+    `BAD_METHODS=0`（防旧版 HideStrings / ConfuserEx 坏 IL 事故）；`behavior` 验包纪律（无 pdb/Mapping）＋
     Models JSON 契约（DeviceConfig/RecipeConfig/TestSession/UserAccount）＋
     `DeviceConfig` 属性名反射全命中＋`WorkstationGridView` 全名/`SetDarkMode` 保留＋
     **策略导出/导入往返**（按方法签名反射定位被改名类：`ToPolicyDict` 27 键全量→
     `WriteExportFile` 写纯字典 JSON→`ReadImportFile` 逐项读回一致→预置 A/C 值正确→
-    导入脏 key 过滤→`ValidateValue` 导出值全过/非法枚举被拦，B7/B8）；
+    导入脏 key 过滤→`ValidateValue` 导出值全过/非法枚举被拦，B7/B8）＋
+    **B9 托管 IntegrityGuard 验签**（按签名反射定位 `VerifyCore(bool,out string)` 锁定类型→调
+    `VerifyFull`/`VerifyFast` 返回 true 且 error 为 null，≥2 个成功；锁死中文文件名宿主字符/字节
+    索引混用致验签失败那类 bug）；
     `guard` 按序号调 native `SelfCheck`：合法 `integrity.dat`=0、篡改受保护文件 1 字节=-6、
-    还原=0，并验 `AGING-` 设备码/前缀/展示名/错码中文原因；
-  - B 真机冒烟：正常包 22s 存活＋AppLog 首行水印（含版本与"混淆版"）＋零 Crash；
+    还原=0，并验 `AGING-` 设备码/前缀/展示名/错码中文原因，以及 V2.11.8 放行票据导出 31/32 存在、
+    未激活拒绝签发（G12）、伪造/未签发票据拒绝核销（G13）；
+  - B 真机冒烟：正常包 22s 存活＋AppLog 首行水印（含版本与"混淆版"）＋零 Crash＋**Logs 全文不得
+    出现"托管完整性校验未通过/完整性清单签名校验失败"**；
     **Mock 数据冒烟**（副本把 `UseMockCommunication` 改 true 再启动 22s，验证 Mock 气压表/
-    IO/送风机/功率计初始化链路无崩溃）；
-  - C 定稿复核：`make-integrity.ps1 -Verify`（受保护文件一个字节都不能变）＋发布包纪律
-    （无 pdb/Mapping/私钥/运行时 json）。
+    IO/送风机/功率计初始化链路无崩溃，同样查完整性失败日志）；
+  - C 定稿复核：`make-integrity.ps1 -Verify -Header <header> -PubKeyB64 <公钥> -Version <ReleaseLabel>`
+    （受保护文件一个字节都不能变）＋发布包纪律（无 pdb/Mapping/私钥/`*.key`/运行时 json）。
 - **混淆配置** `AgingTestSystem\obfuscar.xml`（保留 4 个占位符 `%IN_PATH%`/`%OUT_PATH%`/
   `%LOG_FILE%`/`%FRAMEWORK_PATH%`，不写死路径）：
   - `SkipNamespace AgingTestSystem.Models` / `Kaleidoscope.Models`（JSON 属性名 + DeviceConfig
@@ -106,32 +122,57 @@ powershell -ExecutionPolicy Bypass -Command "& '.opencode\skills\agingtest-regre
     JSON 读写与 `ValidateValue` 都不依赖任何被改名的类型名/成员名；
   - 第三方 dll（Newtonsoft.Json / NModbus / SunnyUI / OpenXml / System.CodeDom）与
     `KxSecurityNative.dll` 不进 Module（断言通过后原样补拷）。
-- **改了发版链要知道**：`obfuscated_release.ps1`、`ObfuscationAcceptance.cs`、`obfuscar.xml`
-  改动走 `$FullPatterns` 兜底全量回归；ps1 必须 UTF-8 with BOM（PS5.1 无 BOM 解析中文直接
-  ParserError，实测）；XML 属性读写走 SelectSingleNode＋SetAttribute（`$_.value=` 适配器写法在
-  `-File` 下抛 XmlNodeSetShouldBeAString，显式 DOM 最稳）。
-- **前置依赖**：kaleidoscope 子模块 V2.11.3+（`Tools\obfuscate-host.ps1` / `harden-release.ps1` /
-  `make-integrity.ps1` / `build-native.ps1`）、VS「使用 C++ 的桌面开发」（编 guard native）、
-  dotnet（构建 IntegritySigner）、Obfuscar 2.2.50（库脚本自动下载缓存到 `Tools\obfuscar\`，
-  离线机器需预放缓存或传 `-ObfuscarExe`）。
+- **改了发版链要知道**：`obfuscated_release.ps1`、`ObfuscationAcceptance.cs`、`obfuscar.xml`、
+  `Directory.Build.props`、`tools/IntegrityKey/` 改动涉及发布契约/全量回归；ps1 必须 UTF-8 with BOM
+  （PS5.1 无 BOM 解析中文直接 ParserError，实测）；XML 属性读写走 SelectSingleNode＋SetAttribute
+  （`$_.value=` 适配器写法在 `-File` 下抛 XmlNodeSetShouldBeAString，显式 DOM 最稳）。
+- **前置依赖**：kaleidoscope 子模块 V2.11.8+（`Tools\obfuscate-host.ps1` / `confuse-host.ps1` /
+  `harden-release.ps1` / `make-integrity.ps1` / `build-native.ps1` / `IntegritySigner`）、
+  `Directory.Build.props`（`KxIntegrityInjected/KxIntegrityHeader/KxIntegrityPubKeyB64`）+ 
+  `tools\IntegrityKey\integrity-pubkey.txt`（入库）+ 私钥 `integrity-signing.key`（本机 DPAPI，
+  gitignore）、VS「使用 C++ 的桌面开发」（编 guard native）、dotnet（构建 IntegritySigner）、
+  Obfuscar 2.2.50（库脚本自动下载缓存到 `Tools\obfuscar\`，离线机器需预放缓存或传 `-ObfuscarExe`）、
+  ConfuserEx 1.6.0（`ThirdParty\kaleidoscope\Tools\ConfuserEx\Confuser.CLI.exe`，库 gitignore，
+  离线机器需预放或传 `-ConfuserExe`）。
 - **库侧踩坑修复**：`ThirdParty/kaleidoscope/Tools/make-integrity.ps1` 的 `Test-Integrity`
   原先拿字符索引 `$unsignedEnd` 当字节数切片做 SHA256 验签，清单文件名含中文
   （`烧屏测试控制中心.exe` 占 3 字节/字）时验签必失败；已改为
   `$utf8.GetBytes($unsignedText)` 重编码后再算哈希（文件本身有效，native 按字节验签正常）。
+  **V2.11.8 同病第二处**：`Kaleidoscope/Security/IntegrityGuard.cs` 的 `VerifyCore` 把字符索引
+  `unsignedEnd` 当字节长度做 `Buffer.BlockCopy(bytes, 0, unsignedBytes, 0, unsignedEnd)`，中文
+  exe 名宿主托管验签恒失败（日志 `[License] 托管完整性校验未通过：完整性清单签名校验失败` →
+  LicenseGate 判未激活）；已改为 `Encoding.UTF8.GetBytes(content.Substring(0, unsignedEnd))`，
+  库 `CHANGELOG.md` 记"未发布修复"。回归锁：behavior B9（混淆包内按签名反射调 VerifyFull/
+  VerifyFast 必须 success）+ 发布脚本冒烟日志语义断言（出现"托管完整性校验未通过"即 FAIL）。
 - **发版前混淆包实机走查（Mock，不可省）**：把 `release/<版本>-obf/包` 拷到临时目录、
   把 `exe.config` 的 `UseMockCommunication` 改 `true`，按序点一遍并看 `Logs` 无 `Crash_*.log`：
   ①启动（AppLog 首行水印含版本+"混淆版"+64位；首轮 Mock 采集在线 72/72；**顶栏
   “当前项目/当前操作权限/通讯模块状态”三段一行完整不换行**——125% DPI 下字体被 Sunny DPIScale 缩为 7.2pt，须真窗截图核）；
-  ②操作员点参数设置被权限提示拦住 → 用户权限切管理员登录 → 关于→设置表（分类/配置键名/中文说明加载，
-  验证 DeviceConfig 反射）；公共参数窗、配方管理窗；
+  ②操作员点参数设置被权限提示拦住 → 用户权限切管理员登录 → 用户账号管理窗（角色/用户名/按钮）→
+  关于→设置表（分类/配置键名/中文说明加载，验证 DeviceConfig 反射）；公共参数窗、配方管理窗；
   ③参数设置→工艺策略：节点/连线渲染 → 点节点看右栏编辑器（含高级折叠）→ 改一项保存本节点
   （应弹"已保存并即时生效"并落盘 `Projects/<项目>/Policy.json` + `CustomPolicy.json`）→
   点【导出策略】选预置/自定义存一个 json 文件 → 点【导入策略】选该文件并确认
   （应弹"已导入到【自定义】并即时生效（共 N 项）"，N=27，`Policy.json`/`CustomPolicy.json` 刷新正常）→ 关窗；
-  ④关于→软件授权：设备码 `AGING-…` 正确、错码报中文原因；
+  项目切换窗（当前项目/列表/新建/切换/删除/关闭）；历史记录窗（标题"共 N 条"读取 TestLog CSV）+
+  报表列设置/导出 xlsx；关于→通讯测试（已连接 + 72 通道灯 + 三页签 + 读状态/遍历/关闭）；
+  送风机通讯测试窗（已连接 + 定值启停/读状态）；版本说明弹窗；
+  ④关于→软件授权：设备码 `AGING-…` 正确（设备ID + 状态"未激活"）、错码报中文原因；
   ⑤点选工位（勾选联动开真空+上电：Mock IO 绿块+选中✓）→ 启动运行→确认→真空建立→按全局/配方时长到点
   自动完成（TestLog 记"完成"）；再启动后点停止（确认窗→TestLog 记"中止"）；
-  ⑥关窗退出正常、无 Crash、`Users.json`/`Recipes.json`/策略 json 读写正常。
+  第 1 行"全选"→设备 1-8 全勾选 + 上电/真空开（日志"全选：设备 1-8"）→ 再点取消（日志"取消全选"）；
+  ⑥批量设置配方窗→分组设置窗（表头/按钮）；工位面板"设置"按钮→工位设置窗口 NO n（状态/SN/配方/
+  延时/烧屏/下电保存/关闭）；录入批号→（扫码枪未连提示）→录入批号窗口→ID绑定窗口；取消/关闭；
+  ⑦关窗退出正常、无 Crash、`Users.json`/`Recipes.json`/策略 json 读写正常、Logs 无"托管完整性校验未通过"。
+- **可复用一键 Mock 界面真机冒烟**：`scripts\mock_ui_smoke.ps1 [-PkgDir <包目录>]`——把发布包
+  复制到 `%TEMP%\opencode\mock-ui-test`、改 `UseMockCommunication=true` 启动，Win32 UI 自动化走：
+  Mock 首轮 72/72 → 用户权限管理员登录（admin/123456，注意登录窗/确认框按钮文案是"确认"不是
+  "确定"、INPUT 要按屏幕 Y 排序否则用户名密码对调）→ 关于→软件授权（激活状态未激活即证明
+  native 设备码生成链路成功；只读 UITextBox 的设备码 Win32 读不到，目检靠真机截图）→
+  参数设置→工艺策略窗打开 → 勾选第 1 台启动/停止（确认框）→ 第 1 行全选/取消全选 → 关窗退出；
+  断言日志关键字 + 无 `Crash_*.log` + 无托管完整性失败。按主窗逻辑尺寸 1536x824（1920x1080@125%）
+  校准，其它尺寸按比例缩放告警；非交互桌面（无鼠标事件）不可用；冒烟日志须用共享读
+  （`FileShare.ReadWrite`）打开，否则程序持锁 `ReadAllText` 会共享冲突。
 
 ## 二、目录结构与职责
 
@@ -142,7 +183,8 @@ agingtest-regression/
 │   ├── build_and_test.ps1    ← 一键流水线（构建→冒烟→回归），退出码 1/2/3 区分阶段
 │   ├── smoke_test.ps1        ← 冒烟：启动真 exe → 轮询存活 → Stop-Process
 │   ├── run_unit_tests.ps1    ← 拷贝产物到 %TEMP% 隔离 run 目录 → csc 编译 harness → 运行
-│   └── obfuscated_release.ps1 ← 一键混淆加固发版（构建→库混淆→加固→三项验收→还原标记），见一点六
+│   ├── obfuscated_release.ps1 ← 一键混淆加固发版（构建→库混淆→加固→三项验收→还原标记），见一点六
+│   └── mock_ui_smoke.ps1      ← 混淆加固包 Mock 数据真机界面冒烟（Win32 UI 自动化走关键界面，见一点六）
 └── tests/
     ├── TestRunner.cs         ← 主用例源码（加用例先看这里；DeviceManager 端到端用例在 DeviceManagerIntegrationTests.cs，两个文件都会被回归编译）
     └── ObfuscationAcceptance.cs ← 发布包验收跑器（jit/guard/behavior 三模式，见一点六）

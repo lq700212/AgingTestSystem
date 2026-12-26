@@ -1,0 +1,33 @@
+<Project>
+
+  <!-- =========================================================================
+    Directory.Build.props — 仓库根统一构建口径
+
+    【完整性校验按项目隔离（kaleidoscope V2.11.7 注入点）】
+    每个宿主使用自己专属的 integrity.dat 清单 header 与验签公钥，避免与其它项目
+    （RFIDPostPro 等）共用同一把完整性私钥与同一个 header（任一项目私钥泄露
+    不会连带本项目；排障也不会看到别的项目名）。
+
+    取值同源：
+      · 托管侧：Kaleidoscope.Security.csproj 的 GenerateKxIntegrityConfig 目标
+        生成 KxIntegrityConfig.cs（header + 公钥字面量）并编进 Kaleidoscope.Security.dll，
+        IntegrityGuard 直接读它；
+      · native 侧：本文件的属性由 AgingTestSystem.csproj 的 BuildNativeSecurity 目标
+        和发布链脚本传给 Tools/build-native.ps1（-IntegrityHeader / -IntegrityPubKeyB64），
+        编译进 KxSecurityNative.dll（KX_INTEGRITY_HEADER / KX_INTEGRITY_PUBKEY_B64）。
+    两侧同源取值，不会出现"托管认 A 公钥、native 认 B 公钥"的错配。
+
+    【公钥从文件读】公钥非秘密（入库 tools\IntegrityKey\integrity-pubkey.txt）；
+    私钥（tools\IntegrityKey\integrity-signing.key）只在厂商机器上，已 gitignore，
+    绝不入库、绝不随包分发。
+
+    【放在仓库根的原因】MSBuild 自动向上查找最近的 Directory.Build.props，仓库内
+    所有工程（含 ThirdParty\kaleidoscope 的库工程）都会导入同一份，取值天然一致。
+    ========================================================================= -->
+  <PropertyGroup>
+    <KxIntegrityInjected>true</KxIntegrityInjected>
+    <KxIntegrityHeader>AGINGTESTSYSTEM-INTEGRITY-V1</KxIntegrityHeader>
+    <KxIntegrityPubKeyB64>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)tools\IntegrityKey\integrity-pubkey.txt').Trim())</KxIntegrityPubKeyB64>
+  </PropertyGroup>
+
+</Project>

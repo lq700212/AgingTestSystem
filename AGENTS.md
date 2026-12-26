@@ -752,8 +752,9 @@
 | `AgingTestSystem/Services/ThemeManager.cs` | 深色/浅色主题服务（V1.60；AppTheme 配置 + 双向映射表着色；新窗体打开前 ApplyTo） |
 | `AgingTestSystem/Dialogs/SettingsForm.cs` | 系统设置（配置项编辑、校验、保存） |
 | `AgingTestSystem/Services/SoftwareActivation.cs` + `Dialogs/SoftActivation.cs` | 软件授权（2.2.0 起 Kaleidoscope 授权核接线层；细化约定见下方"软件授权铁律"） |
-| `ThirdParty/kaleidoscope/` | 授权/通用库子模块（git submodule；V2.11.3：产品表已登记 `AgingTestSystem`；含 `Kaleidoscope.Core` / `Kaleidoscope.Security`、库内 native 核源码 `native/KxSecurityNative/` 与混淆加固工具链 `Tools/`；库侧改动规矩见下方铁律） |
-| `AgingTestSystem/obfuscar.xml` + `ThirdParty/kaleidoscope/Tools/` | 发布混淆配置（`%IN_PATH%` 等 4 占位符、3 模块全量改名 + Skip 规则）＋库统一工具链（`obfuscate-host.ps1` Obfuscar 2.2.50 / `harden-release.ps1` ReleaseGuard + 签名 `integrity.dat` / `make-integrity.ps1` / `build-native.ps1`；宿主不再维护 `native/` 与 `scripts/build-native.ps1`） |
+| `ThirdParty/kaleidoscope/` | 授权/通用库子模块（git submodule；**V2.11.8**：产品表已登记 `AgingTestSystem`；含 `Kaleidoscope.Core` / `Kaleidoscope.Security`、托管 `IntegrityGuard` 独立验签 / `IntegrityProbe` / 放行票据（主判定令牌化）/ PLC 协议语义层下沉 / 库内 native 核源码 `native/KxSecurityNative/` 与混淆加固工具链 `Tools/`；库侧改动规矩见下方铁律） |
+| `AgingTestSystem/obfuscar.xml` + `ThirdParty/kaleidoscope/Tools/` | 发布混淆配置（`%IN_PATH%` 等 4 占位符、3 模块全量改名 + Skip 规则）＋库统一工具链（`obfuscate-host.ps1` Obfuscar 2.2.50 / `confuse-host.ps1` ConfuserEx 1.6.0 第二层 / `harden-release.ps1` ReleaseGuard + 签名 `integrity.dat` / `make-integrity.ps1` / `build-native.ps1` / `IntegritySigner` 密钥生成；宿主不再维护 `native/` 与 `scripts/build-native.ps1`） |
+| `Directory.Build.props` + `tools/IntegrityKey/` | 完整性校验按项目隔离（库 V2.11.7 注入点）：`KxIntegrityHeader=AGINGTESTSYSTEM-INTEGRITY-V1` + `KxIntegrityPubKeyB64` 读 `tools\IntegrityKey\integrity-pubkey.txt`（公钥入库）；私钥 `integrity-signing.key`（DPAPI、gitignore）与激活码私钥分离；生成/换钥步骤见 `tools/IntegrityKey/README.md` |
 | `AgingTestSystem/Controls/DataGridViewNumericUpDownCell.cs` | 数字/下拉单元格控件 |
 | `.opencode/skills/agingtest-regression/` | 项目最终测试验证技能：冒烟 + 全量回归用例（tests/TestRunner.cs 为用例源码，新用例一律沉淀于此） |
 | `Docs/ui_design_mockups.html` | UI 设计稿工作台（5 套方案 × 10 页 × 11 弹窗 × 四视图，浏览器直接打开；评审用，非产品代码） |
@@ -762,17 +763,22 @@
 ## 软件授权铁律（2.2.0 重写：Kaleidoscope 授权核 + 原生 KxSecurityNative.dll；涉及授权的改动必读）
 
 - **授权判定全部走子模块，宿主不许重写**：授权核心是 git submodule `ThirdParty/kaleidoscope`
-  （V2.11.3：`Kaleidoscope.Security` 为 P/Invoke 薄封装，验签/指纹/挑战/防回拨水位全在
-  x64 原生库 `KxSecurityNative.dll`，源码 `ThirdParty/kaleidoscope/native/KxSecurityNative/`）。
+  （V2.11.8：`Kaleidoscope.Security` 为 P/Invoke 薄封装，验签/指纹/挑战/防回拨水位/完整性自校验/
+  放行票据全在 x64 原生库 `KxSecurityNative.dll`，源码 `ThirdParty/kaleidoscope/native/KxSecurityNative/`；
+  V2.11.5 起托管侧另有 `IntegrityGuard` 独立验签 `integrity.dat` 签名+全文件哈希+VERSION，V2.11.8 起
+  `IsProductionAllowed` 走 native 签发+回传核销的两步放行票据（`TryIssueGrant`/`VerifyGrant`））。
   宿主侧唯一接线层是 `Services/SoftwareActivation.cs`
   （注入产品身份、状态/文案、边沿事件），判定一律调 `LicenseGate`（`Refresh`/`IsProductionAllowed`/
   `TryActivate`/`NewChallenge`/`TryGetFingerprint`/`ClearActivation`）；**禁止**在宿主复制
   Base32/ECDSA/payload 解析或自己写校验分支。
-- **子模块改动只限产品表登记与工具链缺陷修复，其它保持上游原样**：`ThirdParty/kaleidoscope` 内
+- **子模块改动只限产品表登记与工具链/库缺陷修复，其它保持上游原样**：`ThirdParty/kaleidoscope` 内
   已落：授权产品表（`Kaleidoscope/Security/LicenseCodec.Full.cs` 的 `ProductAgingTestSystem=0x4154` /
   `AGING` 前缀 / 展示名 `AgingTestSystem` + `TryParseDeviceCode` 分支、`LicenseCodec.cs` 同名常量、
   签发工具文案，V2.10.11）、`Tools/make-integrity.ps1` 的中文文件名验签切片修复
-  （`Test-Integrity` 原拿字符索引当字节数，中文 exe 名必验签失败；已改 `$utf8.GetBytes($unsignedText)`）。
+  （`Test-Integrity` 原拿字符索引当字节数，中文 exe 名必验签失败；已改 `$utf8.GetBytes($unsignedText)`）、
+  `Kaleidoscope/Security/IntegrityGuard.cs` 的同类修复（V2.11.8 托管 `VerifyCore` 把字符索引 `unsignedEnd`
+  当字节数 `Buffer.BlockCopy`，中文 exe 名宿主必报"完整性清单签名校验失败"；已改
+  `Encoding.UTF8.GetBytes(content.Substring(0, unsignedEnd))`，库 `CHANGELOG.md` 已记"未发布修复"）。
   库侧改动需在子模块内提交并更新主仓库 submodule 指针；其它库文件不碰。
 - **native 源码与构建统一走库（宿主不再保留副本）**：库 V2.11.0 起原生核源码
   `ThirdParty/kaleidoscope/native/KxSecurityNative/`（含去明文常量与 `KX_RELEASE_GUARD`）与
@@ -780,8 +786,18 @@
   `BuildNativeSecurity` 挂在 `BeforeTargets="BeforeBuild"` 调库脚本（**不能挂 `Build`**：会晚于
   `BuildDependsOn` 里的 `CopyFilesToOutputDirectory`，首次构建 native 未产出即 MSB3030 拷贝失败），
   Content 指向库 `native\KxSecurityNative\bin\<配置>\KxSecurityNative.dll` 拷进输出目录。
-  普通 Debug/Release 构建只产 plain native；发布链的 ReleaseGuard 版（反调试 + integrity.dat
-  自校验）与签名清单由 `obfuscated_release.ps1` 调库 `Tools/harden-release.ps1` 在最终发布目录生成。
+  普通 Debug/Release 构建都只产 plain native（`BuildNativeSecurity` 已传 `-IntegrityHeader`/
+  `-IntegrityPubKeyB64` 与托管同源注入）；发布链的 ReleaseGuard 版（反调试 + integrity.dat 自校验 +
+  嵌入本项目专属 header/公钥 + RequireIntegrityVersion）与签名清单由 `obfuscated_release.ps1` 在
+  ConfuserEx 之后构建 native、再调库 `Tools/harden-release.ps1 -SkipNative` 生成。
+- **完整性按项目隔离（V2.11.7）**：仓库根 `Directory.Build.props` 定 `KxIntegrityInjected=true` /
+  `KxIntegrityHeader=AGINGTESTSYSTEM-INTEGRITY-V1` / `KxIntegrityPubKeyB64`（读
+  `tools\IntegrityKey\integrity-pubkey.txt`）；`Kaleidoscope.Security.csproj` 据此生成
+  `KxIntegrityConfig.cs` 编进 `Kaleidoscope.Security.dll`。清单 header/公钥在托管与 native 两侧必须
+  同源（发布链断言 `native\KxSecurityNative\obj\obj-Release-guard\kx_integrity_build.h`、清单首行、
+  公钥文件三者一致）。`AssemblyFileVersion` 前三段必须等于 `BuildWatermark.ReleaseLabel`（发布脚本
+  前置+构建产物两处强校验），否则 `VERSION` 行与 exe FileVersion 比对失败、发布版启动即判完整性失败。
+  换钥/改 header 必须整体重跑发布链且现场整包替换。
 - **产品身份（唯一出处：库 `LicenseCodec` 产品表，宿主 `SoftwareActivation` 常量直接引用）**：
   产品 ID `0x4154`（ASCII `'A''T'`）、设备码前缀 `AGING`、展示名 `AgingTestSystem`、注册表根
   `Software\AgingTestSystem\License`；`SoftwareActivation.ProductId` 引用
@@ -944,18 +960,27 @@
 
 ## 部署诊断与混淆加固约定（V2.11.x 库统一加固链融合后）
 
-- **发布包默认混淆 + 加固（`release/<版本>-obf/`）**：发版只走一键脚本
-  `.opencode/skills/agingtest-regression/scripts/obfuscated_release.ps1 -KeyFile <签发私钥>`
-  （缺私钥可用环境变量 `KX_SIGN_KEY_FILE` 或宿主已 gitignore 的 tool 目录私钥；私钥绝不入库/进包/
-  进归档），融合 kaleidoscope `Tools/obfuscate-host.ps1`（Obfuscar 2.2.50，全量改名含 public +
-  Unicode 混淆名 + `HideStrings=true` 字符串加密，宿主 exe + `Kaleidoscope.Core.dll` +
-  `Kaleidoscope.Security.dll` 3 模块同批）与 `Tools/harden-release.ps1`（ReleaseGuard 版
-  `KxSecurityNative.dll` 反调试 + integrity.dat 自校验；对包顶层全部 dll/exe 生成 ECDSA P-256 签名
-  `integrity.dat`，`KxSecurityNative.dll` 自动补入；**`烧屏测试控制中心.exe.config` 不进清单**——
-  现场要改连接参数；`Mapping.log` 对照表只进归档绝不进包）。产物三件验收缺一不可：产物验收
-  （JIT 全量探针 `BAD_METHODS=0` + 行为验收 + guard 自校验正负向/设备码）、真机冒烟（正常包 +
-  **Mock 数据包 `UseMockCommunication=true`**）、定稿 `make-integrity -Verify` 复核。
-  调试包用 `-DebugPackage`（不翻标记不混淆不加固、免私钥，仅联调用）。
+- **发布包默认两层混淆 + 加固（`release/<版本>-obf/`，kaleidoscope V2.11.8 链）**：发版只走一键脚本
+  `.opencode/skills/agingtest-regression/scripts/obfuscated_release.ps1 -KeyFile <完整性签名私钥>`
+  （缺省 `tools\IntegrityKey\integrity-signing.key`（DPAPI、gitignore）或环境变量 `KX_SIGN_KEY_FILE`；
+  与激活码私钥分离；私钥绝不入库/进包/进归档），前置强校验 `BuildWatermark.ReleaseLabel` 与
+  `AssemblyFileVersion` 前三段一致、`Directory.Build.props` 的 header/公钥存在、ConfuserEx 工具在位。
+  固定顺序：Release 构建 → `Tools/obfuscate-host.ps1`（Obfuscar 2.2.50 全量改名含 public + Unicode
+  混淆名 + `HideStrings=true`，exe + `Kaleidoscope.Core.dll` + `Kaleidoscope.Security.dll` 3 模块同批）
+  → `Tools/confuse-host.ps1`（**ConfuserEx 1.6.0 第二层**：anti tamper 方法体加密 + constants +
+  ctrl flow + anti ildasm，不改名；工具在 `ThirdParty\kaleidoscope\Tools\ConfuserEx\Confuser.CLI.exe`，
+  库 gitignore，可用 `-ConfuserExe` 指定）→ `build-native.ps1 -Configuration Release -ReleaseGuard
+  -OutDir <conf目录> -IntegrityPubKeyB64 <公钥> -IntegrityHeader <header> -RequireIntegrityVersion`
+  → `harden-release.ps1 -TargetDir <包目录> -Files ... -KeyFile ... -SkipNative -AllowRenamedPublicApi
+  -Header <header> -PubKeyB64 <公钥> -Version <ReleaseLabel>`（生成并复核 `integrity.dat`：首行 header、
+  `VERSION <ReleaseLabel>`、包顶层全部 dll/exe 含 ReleaseGuard `KxSecurityNative.dll`；**`exe.config`
+  不进清单**——现场要改连接参数；`Mapping.log`/`confuser.log`/`integrity-pubkey.txt` 只进归档绝不进包）。
+  两端强断言：native 构建头 `kx_integrity_build.h` 的 header/公钥 == 项目配置；`integrity.dat` 首行
+  == header 且 `make-integrity -Verify` 带 `-Header/-PubKeyB64/-Version` 复核通过。
+  产物三件验收缺一不可：产物验收（JIT 全量探针 `BAD_METHODS=0` + 行为验收含 **B9 托管 IntegrityGuard
+  验签通过** + guard 自校验正负向/设备码/`G12/G13` 放行票据）、真机冒烟（正常包 + **Mock 数据包
+  `UseMockCommunication=true`**，**且 Logs 出现"托管完整性校验未通过"即 FAIL**）、定稿
+  `make-integrity -Verify` 复核。调试包用 `-DebugPackage`（不翻标记不混淆不加固、免私钥，仅联调用）。
 - **混淆配置在 `AgingTestSystem/obfuscar.xml`**（4 个占位符 `%IN_PATH%`/`%OUT_PATH%`/`%LOG_FILE%`/
   `%FRAMEWORK_PATH%`，库脚本替换；不要写死路径）。保留契约：
   `SkipNamespace AgingTestSystem.Models` / `Kaleidoscope.Models`（JSON 存盘 + `DeviceConfig` 全属性
@@ -968,19 +993,29 @@
   同步补 Skip 行（grep `GetProperty(|GetMethod(|GetField(` 全仓扫）；Obfuscar 2.2.50 的 `SkipType`
   只跳过类型名、不跳过成员名（JSON 字段类必须带 skip 属性），`SkipMethod` 三元素 `type="类型全名"
   name="成员名"` 分开写（`name="类型.成员"` 会被静默忽略）。第三方 dll 与 `KxSecurityNative.dll`
-  不进 Module（断言通过后原样补拷）。
+  不进 Module（断言通过后原样补拷）。完整性按项目注入的 header/公钥（`Directory.Build.props` →
+  `KxIntegrityConfig` 生成源文件编译期内嵌）不写进 obfuscar.xml：它们随库一起被 Obfuscar 改名 +
+  HideStrings/ConfuserEx constants 加密（明文消失清单已含 `IntegrityGuard` 与专属 header），
+  混淆后 B9 实测验签通过。
 - **日志正文不怕混淆，怕的是字符串反射**：AppLog/TestLog/Crash 记的是中文文案 + `ex.Message`，
   重命名不影响可读；`GetProperty/GetMethod/GetField` 传字面量的地方改名即静默失效——发版脚本的
   behavior 验收/真机 Mock 冒烟专门兜这类回归。
-- **发版改 `BuildWatermark.ReleaseLabel`**（与 CHANGELOG 顶部小节同值）：主窗构造首行水印
-  + 崩溃正文嵌同一份；`IsObfuscatedBuild` 只在打混淆包时临时翻 true（finally 还原；回归里有恒 false
-  锁，翻时同步改用例）。崩溃处理路径（`Program.cs` 两口 + `CrashLogWriter`）一律绝不抛异常，
-  落盘失败只在弹框里如实写"写入失败请截图"。
+- **发版改 `BuildWatermark.ReleaseLabel`**（与 CHANGELOG 顶部小节同值，并同步改
+  `AgingTestSystem\Properties\AssemblyInfo.cs` 的 `AssemblyFileVersion` 前三段，两者必须一致——
+  发布链前置与构建产物两处强校验，且 native `-RequireIntegrityVersion` 会拿 `integrity.dat` 的
+  `VERSION <ReleaseLabel>` 与 exe FileVersion 比对）：主窗构造首行水印 + 崩溃正文嵌同一份；
+  `IsObfuscatedBuild` 只在打混淆包时临时翻 true（finally 还原；回归里有恒 false 锁，翻时同步改用例）。
+  崩溃处理路径（`Program.cs` 两口 + `CrashLogWriter`）一律绝不抛异常，落盘失败只在弹框里如实写
+  "写入失败请截图"。
 - **发版链红线**：新增 ps1 必须带 UTF-8 BOM（PS5.1 无 BOM 解析中文直接 ParserError）；脚本里 XML
-  属性读写走显式 DOM（`$_.value=` 适配器写法 `-File` 下抛错、交互式却正常）；`integrity.dat`
-  生成后受保护文件一个字节都不能再改（验收/冒烟只读，复核用 `make-integrity.ps1 -Verify`）；
-  库脚本 `obfuscate-host.ps1` 以子进程 `powershell -File` 调用（内部用 `exit` 返回）；`Obfuscar
-  2.2.50` 缺工具时库脚本自动下载缓存到 `ThirdParty/kaleidoscope/Tools/obfuscar/`（库 gitignore）。
+  属性读写走显式 DOM（`$_.value=` 适配器写法 `-File` 下抛错、交互式却正常）；顺序硬规矩
+  Obfuscar → ConfuserEx → native → integrity（ConfuserEx 重写 IL，签名与哈希必须在它之后，否则
+  清单哈希对不上）；`integrity.dat` 生成后受保护文件一个字节都不能再改（验收/冒烟只读，复核用
+  `make-integrity.ps1 -Verify -Header ... -PubKeyB64 ... -Version ...`）；库脚本
+  `obfuscate-host.ps1` / `confuse-host.ps1` 以子进程 `powershell -File` 调用（内部用 `exit` 返回）；
+  `Obfuscar 2.2.50` 缺工具时库脚本自动下载缓存到 `ThirdParty/kaleidoscope/Tools/obfuscar/`；
+  ConfuserEx 1.6.0 工具放 `ThirdParty/kaleidoscope/Tools/ConfuserEx/`（库 gitignore，不从网自动下）。
+  发布包只含运行必需文件；`integrity-pubkey.txt`/`confuser.log`/`Mapping.log`/私钥/`*.key` 绝不进包。
 
 ## 构建与验证命令
 
@@ -994,8 +1029,13 @@
   native 授权核 `KxSecurityNative.dll`（x64）源码与构建脚本由库统一维护
   （`ThirdParty/kaleidoscope/native/KxSecurityNative/` + `Tools/build-native.ps1`）；宿主 csproj 的
   `BuildNativeSecurity` 目标在 `BeforeTargets="BeforeBuild"` 自动调用库脚本按 `$(Configuration)`
-  编译并拷到输出目录（需要 VS C++ 工具链；库 `bin/`/`obj/` 被库 gitignore）。发布链另由
-  `obfuscated_release.ps1` 调库 `Tools/harden-release.ps1` 编 ReleaseGuard 版并签 `integrity.dat`。
+  编译并拷到输出目录（需要 VS C++ 工具链；库 `bin/`/`obj/` 被库 gitignore；同时传
+  `-IntegrityHeader/-IntegrityPubKeyB64` 让 plain native 也嵌本项目专属 header/公钥）。
+  **发布链另需**：`tools\IntegrityKey\integrity-signing.key`（完整性签名私钥，DPAPI、gitignore，
+  首次/换机按 `tools\IntegrityKey\README.md` 用 `IntegritySigner keygen` 生成；公钥
+  `integrity-pubkey.txt` 已入库）与 `ThirdParty\kaleidoscope\Tools\ConfuserEx\Confuser.CLI.exe`
+  （ConfuserEx 1.6.0，gitignore）；发布链由 `obfuscated_release.ps1` 调库脚本编 ReleaseGuard 版
+  native、ConfuserEx 第二层并签 `integrity.dat`。
 - **新增 .cs 文件必须手工在 csproj 登记**（老式项目无通配，漏登记报 CS0246）：
   在 `<Compile Include="...">` 段按目录加一行（纯代码窗体加 `<SubType>Form</SubType>` 即可，
   无需 Designer/resx）。V1.67 实锤：5 个新文件漏登记编译全红。

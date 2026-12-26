@@ -239,6 +239,13 @@ namespace AgingTestSystem.Tests
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         private delegate int TryActivateFn(IntPtr code, IntPtr challenge, IntPtr err, int errCap);
 
+        // V2.11.8 放行票据（主判定令牌化）：KxLicIssueGrant / KxLicVerifyGrant 序号 31/32
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int IssueGrantFn(ulong nonce, IntPtr outToken, int tokenCap);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int VerifyGrantFn(ulong nonce, IntPtr inToken, int tokenLen);
+
         private static T ResolveOrd<T>(IntPtr module, int ordinal) where T : class
         {
             IntPtr p = GetProcAddressOrdinal(module, new IntPtr(ordinal));
@@ -300,9 +307,12 @@ namespace AgingTestSystem.Tests
                 ProductBufFn getPrefix = ResolveOrd<ProductBufFn>(module, 9);
                 ProductBufFn getProductName = ResolveOrd<ProductBufFn>(module, 10);
                 TryActivateFn tryActivate = ResolveOrd<TryActivateFn>(module, 11);
-                Check("G1 按序号取得 8 个 native 导出", init != null && selfCheck != null && getFp != null &&
+                IssueGrantFn issueGrant = ResolveOrd<IssueGrantFn>(module, 31);
+                VerifyGrantFn verifyGrant = ResolveOrd<VerifyGrantFn>(module, 32);
+                Check("G1 按序号取得 10 个 native 导出（含放行票据 31/32）", init != null && selfCheck != null && getFp != null &&
                     newChallenge != null && buildCode != null && getPrefix != null &&
-                    getProductName != null && tryActivate != null);
+                    getProductName != null && tryActivate != null &&
+                    issueGrant != null && verifyGrant != null);
 
                 // 隔离路径：临时 ini + 临时注册表根，不碰真机授权记录
                 IntPtr pIni = Marshal.StringToHGlobalUni(tmpIni);
@@ -394,6 +404,17 @@ namespace AgingTestSystem.Tests
                         Marshal.FreeHGlobal(pChB);
                     }
                     Check("G11 错激活码被拒且返回中文原因", actRc != 0 && !string.IsNullOrEmpty(actErr), "rc=" + actRc + " err=" + actErr);
+
+                    // V2.11.8：主判定票据（未激活不签发；伪造/未签发 token 不通过核销）
+                    IntPtr pTok = Marshal.AllocHGlobal(16);
+                    try
+                    {
+                        int issueRc = issueGrant != null ? issueGrant(0x1234567890ABCDEFUL, pTok, 16) : -99;
+                        Check("G12 未激活状态 KxLicIssueGrant 拒绝签发（非0）", issueRc != 0, "rc=" + issueRc);
+                        int verifyRc = verifyGrant != null ? verifyGrant(0x1234567890ABCDEFUL, pTok, 16) : -99;
+                        Check("G13 KxLicVerifyGrant 拒绝伪造/未签发票据（非0）", verifyRc != 0, "rc=" + verifyRc);
+                    }
+                    finally { Marshal.FreeHGlobal(pTok); }
                 }
                 finally
                 {
@@ -725,6 +746,78 @@ namespace AgingTestSystem.Tests
             }
             Check("B7 混淆后策略导出往返（27 键字典 JSON 写入/读回一致 + 预置A/C值正确）", expOk, expDetail);
             Check("B8 混淆后策略导入（脏 key 过滤 + ValidateValue 合法过/非法拦）", impOk, impDetail);
+
+            // ---- 托管侧 IntegrityGuard 验签（库 V2.11.5/V2.11.7：清单签名 + 文件哈希 + VERSION；
+            //      AgingTestSystem 这类中文文件名宿主曾因字符/字节索引混用验签必失败，混淆后必须实测通过）----
+            //      Obfuscar 全量改名后类型名/方法名不可按名引用，按签名定位：静态非公开 bool (out string)
+            //      的两个方法即 VerifyFull / VerifyFast（Kaleidoscope.Security.dll 内）。
+            bool integrityOk = true;
+            string integrityDetail = "跳过（调试包无 integrity.dat）";
+            if (expectObf)
+            {
+                integrityOk = false;
+                try
+                {
+                    string secPath = Path.Combine(dir, "Kaleidoscope.Security.dll");
+                    Assembly sec = Assembly.LoadFrom(secPath);
+                    Type[] secTypes;
+                    try { secTypes = sec.GetTypes(); }
+                    catch (ReflectionTypeLoadException rtle)
+                    {
+                        var loaded = new List<Type>();
+                        foreach (Type tt in rtle.Types) if (tt != null) loaded.Add(tt);
+                        secTypes = loaded.ToArray();
+                    }
+                    var found = new List<MethodInfo>();
+                    foreach (Type t in secTypes)
+                    {
+                        if (t == null) continue;
+                        MethodInfo[] ms = t.GetMethods(BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly);
+                        // IntegrityGuard 的特征签名：VerifyCore(bool, out string) → 锁定该类型，
+                        // 再取其 1 参 (out string) 的两个方法（VerifyFull / VerifyFast）。
+                        bool isGuardType = false;
+                        foreach (MethodInfo m in ms)
+                        {
+                            ParameterInfo[] ps = m.GetParameters();
+                            if (m.ReturnType == typeof(bool) && ps.Length == 2 &&
+                                ps[0].ParameterType == typeof(bool) &&
+                                ps[1].ParameterType == typeof(string).MakeByRefType())
+                            { isGuardType = true; break; }
+                        }
+                        if (!isGuardType) continue;
+                        foreach (MethodInfo m in ms)
+                        {
+                            if (m.ReturnType != typeof(bool)) continue;
+                            ParameterInfo[] ps = m.GetParameters();
+                            if (ps.Length == 1 && ps[0].ParameterType == typeof(string).MakeByRefType())
+                                found.Add(m);
+                        }
+                    }
+                    // 该类型下 1 参 (out string) 的静态 bool 方法含 VerifyFull / VerifyFast / TryGetEntryFileVersion
+                    // 三个（最后一个返回进程版本串、不是验签方法）；以"返回 true 且输出参数为 null"
+                    // 判定验签成功（VerifyFull/Fast 成功时 error 置 null），要求至少 2 个成功。
+                    int okCount = 0;
+                    var details = new List<string>();
+                    foreach (MethodInfo m in found)
+                    {
+                        object[] margs = new object[] { null };
+                        bool ok = (bool)m.Invoke(null, margs);
+                        string outText = margs[0] as string;
+                        bool verified = ok && outText == null;
+                        if (verified) okCount++;
+                        details.Add((verified ? "OK" : (ok ? "OK+val" : "FAIL(" + outText + ")")));
+                    }
+                    integrityOk = okCount >= 2;
+                    integrityDetail = "found=" + found.Count + " verified=" + okCount + " [" + string.Join(", ", details.ToArray()) + "]";
+                }
+                catch (Exception ex)
+                {
+                    Exception inner = ex;
+                    while (inner.InnerException != null) inner = inner.InnerException;
+                    integrityDetail = inner.GetType().Name + ": " + inner.Message;
+                }
+            }
+            Check("B9 混淆后托管 IntegrityGuard 验签通过（清单签名+全文件哈希+VERSION）", integrityOk, integrityDetail);
 
             Console.WriteLine();
             Console.WriteLine("PASS = " + _pass + "   FAIL = " + _fail);

@@ -12,8 +12,12 @@
              %FRAMEWORK_PATH% .NET Framework 4.7.2 引用程序集目录（库脚本自动定位）
 
      引用形状：分层引用（Kaleidoscope.Core + Kaleidoscope.Security 两个 csproj），
-     按库 V2.11.x「宿主接入混淆发布链」约定，把宿主 exe 与实际引用的两个分层 dll
+     按库 V2.11.8「宿主接入混淆发布链」约定，把宿主 exe 与实际引用的两个分层 dll
      放进同一批 Obfuscar 全量改名（跨程序集引用由同一批次重写）。
+     第一层 Obfuscar 之后由发布脚本叠加第二层 ConfuserEx（库 Tools\confuse-host.ps1：
+     anti tamper + constants + ctrl flow + anti ildasm，不改名）；完整性按项目注入的
+     header/公钥（Directory.Build.props → KxIntegrityConfig 生成源文件编译进 Security.dll）
+     不写进本配置——随库全量改名 + HideStrings 加密，发布包行为验收 B9 实测托管验签通过。
 
      不列入 Module 的一律不碰（由发版脚本断言通过后原样补拷）：
        - 第三方 dll（Newtonsoft.Json / NModbus / NModbus.Serial / SunnyUI /

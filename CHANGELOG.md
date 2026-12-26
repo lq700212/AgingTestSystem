@@ -3,6 +3,82 @@
 > 精简版改动历史（最新在前）。只保留有维护价值的功能/修复要点；细微 UI 调整不重复记录。
 > 详细上下文可查 git 历史。协议/寄存器类改动同时已同步到 [`docs/通讯接入.md`](docs/通讯接入.md).
 
+## 2.4.0 — kaleidoscope V2.11.8 升级适配 + 混淆加固链第二层（ConfuserEx）+ 完整性按项目隔离（2026-12-26）
+
+> 背景：库 kaleidoscope 从 V2.11.3 升到最新 V2.11.8（V2.11.4 协议核心下沉/令牌消费/反调试加固、
+> V2.11.5 托管 IntegrityGuard 独立验签、V2.11.6 PLC 语义层下沉 + IntegrityProbe、V2.11.7 完整性
+> 校验按项目隔离：构建期注入清单 header 与验签公钥、V2.11.8 放行票据主判定令牌化 + 反调试补强），
+> 并按库最新接入约定完成宿主适配、混淆加固链升级与发布包实测。
+
+### 改动范围
+
+- **子模块更新**：`ThirdParty/kaleidoscope` `72c2c60`（V2.11.3）→ `cf1bb82`（V2.11.8）。
+- **完整性按项目隔离（V2.11.7 注入点）**：
+  - 新增仓库根 `Directory.Build.props`：`KxIntegrityInjected=true`、
+    `KxIntegrityHeader=AGINGTESTSYSTEM-INTEGRITY-V1`、
+    `KxIntegrityPubKeyB64` 读 `tools\IntegrityKey\integrity-pubkey.txt`（公钥非秘密，入库）；
+    `Kaleidoscope.Security.csproj` 据此生成 `KxIntegrityConfig.cs` 编进托管 `IntegrityGuard`。
+  - 新增本项目专属完整性密钥：`tools\IntegrityKey\integrity-signing.key`（DPAPI 保护，gitignore
+    绝不入库/进包）+ `integrity-pubkey.txt` + `README.md`（首次生成/换钥/换机步骤）；
+    与激活码签发私钥分离，也与其它项目的完整性密钥隔离。
+  - `AgingTestSystem.csproj` 的 `BuildNativeSecurity` 目标把 `-IntegrityHeader` /
+    `-IntegrityPubKeyB64` 传给 `Tools\build-native.ps1`，native 与托管同源注入。
+  - `AssemblyInfo.cs` `AssemblyFileVersion` 1.0.0.0 → 2.0.7.0（前三段与 `BuildWatermark.ReleaseLabel`
+    =2.0.7 一致；发布链 `-RequireIntegrityVersion` 强制 integrity.dat 带 `VERSION 2.0.7` 并与 exe
+    FileVersion 比对，不一致发布版启动即完整性失败——发布脚本前置与产物两处强校验）。
+- **发布链升级**（`obfuscated_release.ps1`）：Release 构建 → Obfuscar 2.2.50（`obfuscate-host.ps1`，
+  3 模块全量改名 + `HideStrings`）→ **ConfuserEx 1.6.0 第二层**（库 `confuse-host.ps1`：anti tamper
+  方法体加密 + constants + ctrl flow + anti ildasm，不改名）→ ReleaseGuard native（嵌专属 header/
+  公钥 + RequireIntegrityVersion）→ `harden-release.ps1 -SkipNative -Header ... -PubKeyB64 ... -Version ...`
+  签 `integrity.dat` → 验收 → 归档。新增断言：native 构建头（`kx_integrity_build.h`）与项目 header/
+  公钥一致、`integrity.dat` 首行 header 等于项目 header、含 `VERSION 2.0.7`；Obfuscar 明文消失清单
+  增加 `IntegrityGuard` 与专属 header；`make-integrity -Verify` 带项目公钥/header/版本复核；验收 B
+  增加日志语义断言（正常包/Mock 包 Logs 出现"托管完整性校验未通过"即 FAIL）；`-KeyFile` 缺省改指
+  `tools\IntegrityKey\integrity-signing.key`（环境变量 `KX_SIGN_KEY_FILE` 兼容）。
+  归档增添 `confuser.log` 与 `integrity-pubkey.txt`。
+- **验收增强**（`tests/ObfuscationAcceptance.cs`）：新增 B9（混淆包内按签名反射定位 `IntegrityGuard`
+  的 VerifyFull/VerifyFast，验证清单签名+全文件哈希+VERSION 通过）；guard 探针新增 G12/G13
+  （V2.11.8 放行票据导出 31/32 存在；未激活拒绝签发；伪造/未签发票据拒绝核销）。
+- **库缺陷修复（子模块工作区，库 `CHANGELOG.md` 已记）**：`Kaleidoscope/Security/IntegrityGuard.cs`
+  `VerifyCore` 把字符串索引 `unsignedEnd` 当字节长度做 `Buffer.BlockCopy`——清单含中文文件名
+  （`烧屏测试控制中心.exe`）时 UTF-8 字节数 > 字符数，少截内容导致托管验签恒失败
+  （日志 `[License] 托管完整性校验未通过：完整性清单签名校验失败`，软件被判未激活）。
+  改为 `Encoding.UTF8.GetBytes(content.Substring(0, unsignedEnd))` 与签名端/native 字节口径一致；
+  ASCII 文件名宿主行为不变。该项修复属本地必要修复（子模块待提交，主仓库子模块指针见工作区）。
+- `AgingTestSystem\obfuscar.xml` 注释同步（ConfuserEx 第二层 + 按项目注入的完整性配置不进 obfuscar）。
+
+### 为什么
+
+- 库最新版补上托管侧独立完整性验签/放行票据/反调试/按项目密钥隔离；本项目原本库停留在 V2.11.3，
+  发布包缺少第二层加固与这些防逆向能力；且旧链路无按项目 header/公钥（与其它宿主共用同一完整性
+  密钥，风险大）。
+- 端到端实测发现托管 `IntegrityGuard` 在中文 exe 名宿主上必验签失败（发布包被误判未激活），
+  必须修库并在验收 B 里用日志断言 + B9 锁死，防止再被"启动不崩=通过"的冒烟放过。
+
+### 验证
+
+- Debug 构建 + `build_and_test.ps1` 全绿：2692 断言 PASS（含 SoftActivation 等 48 模块）。
+- `obfuscated_release.ps1 -AllowDirty` 全流程退出码 0：Obfuscar 明文断言 PASS、ConfuserEx 3 模块
+  产物变化 PASS、native 注入断言 PASS、`integrity.dat` 12 文件签名+复核 PASS、清单 header/VERSION 断言 PASS；
+  JIT `BAD_METHODS=0`；behavior 13/13（A1-A4+B1-B9，含 B9 托管完整性验签）；guard 13/13（G1-G13，含
+  放行票据 31/32）；正常冒烟 22s + Mock 冒烟 22s 均存活、水印正确、无 Crash、Logs 无完整性失败；
+  包纪律 PASS；`make-integrity -Verify`（项目 header/公钥/version）PASS。
+- **混淆加固包 + Mock 数据 UI 端到端实测**（`UseMockCommunication=true`，1920×1030 真机走查）：
+  启动水印"2.0.7 混淆版 64位进程"、首轮 Mock 采集在线 72/72；用户权限→管理员登录（admin/123456）；
+  用户账号管理窗（角色/用户名/添加删除应用按钮）；关于→系统设置（全部分类/配置键名/中文说明加载，
+  `UseMockCommunication=true` 等反射正常）、公共参数窗、配方管理窗、工艺策略窗（节点/连线渲染 +
+  点选"抽真空"右栏编辑项正常）、项目切换窗（当前项目/列表/按钮）、通讯测试窗（已连接+72 通道灯 +
+  页签）、送风机通讯测试窗、版本说明、软件授权（激活状态未激活、设备ID、设备码
+  `AGING-8FB153AB-2D9A5FBA-DA1F` 正确生成）；批量设置配方窗→分组批量设置配方窗（表头/按钮）；
+  历史记录窗（"共 4 条"表格展示 TestLog 事件）；工位 1 面板设置→工位设置窗口 NO 1（状态/SN/配方/
+  延时/烧屏/下电保存按钮）；录入批号→扫码枪未连接提示→录入批号窗口→ID绑定窗口（流程窗正常打开）；
+  工位面板点选（选中✓）→启动运行→确认→"测试中 1 台"状态/日志（TestLog 记"启动/上电/真空建立"）→
+  停止运行→确认→"停止运行 1 台"日志；第 1 行"全选"→设备 1-8 勾选联动上电/真空开，再点取消全选
+  →日志"取消全选"；全程 AppLog/TestLog 写入正常、无 `Crash_*.log`；关闭主窗进程正常退出。
+- **可复用 Mock 界面冒烟脚本**：新增 `scripts/mock_ui_smoke.ps1` 沉淀上述自动化走查（首轮 72/72、
+  管理员登录、软件授权未激活、工艺策略窗、勾选启动/停止、第 1 行全选/取消、无 Crash/无完整性
+  失败日志），对最终发布包实测 **15/15 PASS**（`MOCK-UI-SMOKE PASS`）。
+
 ## 2.3.0 — 发版链融合 kaleidoscope 混淆加固工具链（Obfuscar 2.2.50 + ReleaseGuard + integrity.dat，2026-12-25）
 
 > 背景：库 kaleidoscope 已升级到 V2.11.3（V2.11.0 起入库 native 源码与加固工具链、V2.10.12 起库 Release

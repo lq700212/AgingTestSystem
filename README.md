@@ -158,6 +158,7 @@ graph LR
 | [内部培训文档](docs/内部培训文档.md) | 内部交付 / 权限 / 排障清单（另有 PDF） |
 | [二次开发指导手册](docs/二次开发指导手册.md) | 架构 / 通讯 / 画布 / 业务子系统（开发新人从 0 到 1） |
 | [通讯接入](docs/通讯接入.md) | 协议 / 寄存器 / IO 映射 / 坑点（**唯一协议文档**） |
+| [UI 设计稿工作台](docs/ui_design_mockups.html) | 5 套方案 × 10 页 × 11 弹窗，四视图评审（浏览器直接打开，可离线） |
 | [AGENTS.md](AGENTS.md) | 改代码前必读的约定与红线 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本改动历史（唯一出处，最新在前） |
 
@@ -170,13 +171,23 @@ graph LR
   主窗启动首行即"版本水印"（版本/构建时间/混淆标记），远程排障先看这行定版本。
 - **一键回归**：`powershell -ExecutionPolicy Bypass -File .opencode\skills\agingtest-regression\scripts\build_and_test.ps1`
   （构建 → 真机冒烟 → 全量回归断言；新用例一律沉淀进 `tests/TestRunner.cs`）。
-- **软件激活**：Kaleidoscope 授权核（原生 `KxSecurityNative.dll`，产品 `AgingTestSystem`），
+- **软件激活**：Kaleidoscope 授权核（原生 `KxSecurityNative.dll`，产品 `AgingTestSystem`；V2.11.8 起
+  主判定走 native 签发+回传核销的放行票据，V2.11.5 起托管 `IntegrityGuard` 独立验签 `integrity.dat`），
   设备码 `AGING-…` ＋ 厂商签发激活码（永久/试用两档），不阻断生产；授权记录存程序目录
   `MainSetting\LicenseState.ini`（一机一码，别删别拷到别的机器）。
-- **发版**：走一键脚本 `obfuscated_release.ps1 -KeyFile <签发私钥>`（构建 → 库统一混淆
-  `obfuscate-host.ps1`（Obfuscar 2.2.50，全量改名+字符串加密，宿主 exe + `Kaleidoscope.Core.dll` +
-  `Kaleidoscope.Security.dll` 3 模块同批）→ 组包 → 加固 `harden-release.ps1`（ReleaseGuard 版
-  `KxSecurityNative.dll` 反调试+自校验 + ECDSA 签名 `integrity.dat`）→ JIT/行为/guard/正常+Mock 冒烟
-  验收；产物 `release/<版本>-obf/`，`包/` 不含 pdb/映射表，`Mapping.log` 只进 `归档/` 供内部反解堆栈）。
+- **完整性校验按项目隔离**：仓库根 `Directory.Build.props` 注入本项目专属 header
+  （`AGINGTESTSYSTEM-INTEGRITY-V1`）与验签公钥（`tools\IntegrityKey\integrity-pubkey.txt`，入库）；
+  签名私钥 `tools\IntegrityKey\integrity-signing.key`（DPAPI、gitignore）与激活码私钥分离，
+  生成/换钥/换机见 `tools\IntegrityKey\README.md`。换钥或改 header 后必须整体重跑发布链并整包替换。
+- **发版**：走一键脚本 `obfuscated_release.ps1 -KeyFile <完整性签名私钥>`（默认读
+  `tools\IntegrityKey\integrity-signing.key`；需 `ThirdParty\kaleidoscope\Tools\ConfuserEx\Confuser.CLI.exe`
+  在位）。流程：构建 → 库统一混淆 `obfuscate-host.ps1`（Obfuscar 2.2.50，全量改名+字符串加密，宿主 exe +
+  `Kaleidoscope.Core.dll` + `Kaleidoscope.Security.dll` 3 模块同批）→ **ConfuserEx 1.6.0 第二层**
+  （`confuse-host.ps1`：anti tamper + constants + ctrl flow + anti ildasm，不改名）→ 构建 ReleaseGuard
+  版 `KxSecurityNative.dll`（嵌专属 header/公钥 + RequireIntegrityVersion）→ `harden-release.ps1`
+  签 `integrity.dat`（首行 header + `VERSION 2.0.7` + 受保护文件哈希，ECDSA P-256）→ JIT/行为(B9
+  托管 IntegrityGuard)/guard(G12/G13 放行票据)/正常+Mock 冒烟/日志完整性断言 验收；产物
+  `release/<版本>-obf/`，`包/` 不含 pdb/映射表/公钥/日志，`Mapping.log`/`confuser.log` 只进 `归档/` 供
+  内部反解堆栈。发布链前置强校验 `BuildWatermark.ReleaseLabel` 与 `AssemblyFileVersion` 前三段一致。
 - **运行时文件不入库**：配方/工位设置/策略跟项目走（`Projects/<项目>/`），
   用户/快照/日志/激活文件跟机器，都已 gitignore。

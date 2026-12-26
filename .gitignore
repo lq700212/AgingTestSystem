@@ -60,6 +60,8 @@ release/
 tools/LicenseIssuer/LicenseSignKey.dat
 tools/LicenseIssuer/LicenseSignKey.dat.tmp
 *.plainkey
+# IntegrityKey 私钥（本项目专属 integrity.dat 签名私钥，绝不入库；公钥/README 入库）
+tools/IntegrityKey/*.key
 
 # ===== CodeGraph 本地索引（代码图谱工具生成，跟机器/机器目录走，不入库） =====
 .codegraph/
