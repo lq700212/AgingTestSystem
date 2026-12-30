@@ -1271,28 +1271,6 @@ namespace AgingTestSystem.Views
             SaveCurrentNode();
         }
 
-        /// <summary>
-        /// 把当前内存配置**全量**存进自定义槽（项目级 CustomPolicy.json）。
-        /// 【为什么单独成方法】存槽是"保存"动作的固定尾巴，但回归要能单独验它 ——
-        /// SaveCurrentNode 结尾会弹模态提示框，用例里不能裸调（等人的用例就是坏用例）。
-        /// 【口径】全量存 PolicyKeys 名单内的项（与 ApplyOverlay/导入导出同口径，脏 key 丢弃）。
-        /// 【谁会触发】任何一次【保存节点】——包括在预置画面上改的（预置模板本身不可改，
-        /// 改的永远是"自定义方案"）。
-        /// </summary>
-        private void SaveCurrentConfigToCustomSlot()
-        {
-            try
-            {
-                ProjectPolicyStore.SaveCustom(ProjectPolicyStore.ToPolicyDict(_config));
-            }
-            catch (Exception ex)
-            {
-                // 槽同步失败不拦主保存（配置已经生效了），但要留痕：
-                // 否则用户以为"自定义方案存下来了"，下次套用却是老值，找不到原因。
-                UpdateStatus("自定义槽同步失败：" + ex.Message);
-            }
-        }
-
         /// <summary>复位布局按钮（Designer 命名处理器，原匿名 lambda 落袋）。</summary>
         private void BtnResetLayout_Click(object sender, EventArgs e)
         {
@@ -1330,7 +1308,7 @@ namespace AgingTestSystem.Views
         /// <summary>
         /// 保存当前节点：**看的是哪套，决定存到哪**（2.0.1 用户改口径）。
         /// - **自定义视图**：逐项 ValidateValue → 统一 PersistChanges（与系统设置同一条路：
-        ///   组合校验 + 分流写文件 + 热回写全在里面）→ 全量落自定义槽 → 即时生效。
+        ///   组合校验 + 分流写文件 + 热回写 + 同步自定义槽全在里面）→ 即时生效。
         /// - **预置视图**：只把该节点的 key→值**暂存**到 _presetTempEdits（内存），
         ///   **不写生效配置、不落盘**——生效的永远是"自定义"那一份。
         ///   暂存的内容在【套用到自定义】或关窗确认时按用户的选择才同步过去。
@@ -1382,8 +1360,7 @@ namespace AgingTestSystem.Views
 
             foreach (string k in presult.SavedKeys) SavedKeys.Add(k);
             _dirty = false;
-            // 存自定义槽：**一律**存（自定义＝生效配置本体，槽永远等于"当前这套"）。
-            SaveCurrentConfigToCustomSlot();
+            // 自定义槽由 PersistChanges 统一同步（自定义＝生效配置本体，槽永远等于"当前这套"）。
             // 真实配置变了：方案行按新真实重算。**保持当前选择**（保存只发生在自定义视图；
             // 若是"带改动切到预置A"，保存动作不能把用户的选择弹回自定义——
             // 那正是"点了预置A却还在看自定义"的怪味来源，见 RefreshPresetRow）。
@@ -2105,15 +2082,7 @@ namespace AgingTestSystem.Views
                 foreach (var kv in extraValues) values[kv.Key] = kv.Value;
             }
             // 逐项校验（预置值理论上全合法；真被拦就是预置本身写错了，报出来修预置）
-            var invalid = new List<string>();
-            foreach (var kv in values)
-            {
-                string error;
-                if (!Dialogs.SettingsForm.ValidateValue(kv.Key, kv.Value, out error))
-                {
-                    invalid.Add("【" + kv.Key + "】 " + kv.Value + "  →  " + error);
-                }
-            }
+            List<string> invalid = FindInvalidPolicyValues(values);
             if (invalid.Count > 0)
             {
                 MessageBox.Show(this, "预置本身写错了（不是您配错了），请联系开发：\r\n\r\n" +
@@ -2121,7 +2090,9 @@ namespace AgingTestSystem.Views
                     "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
-            // 同一条保存路：组合校验 + 分流写文件 + 热回写全在里面
+            // 同一条保存路：组合校验 + 分流写文件 + 热回写 + 全量同步自定义槽全在里面。
+            // 槽同步收进 PersistChanges 后，"套用预置=把模板复制成当前自定义"自动成立：
+            // 落的是套用后的完整生效配置（预置管辖项已换新，自由文本保留现状）。
             Dialogs.SettingsForm.PersistResult presult;
             string perror;
             if (!Dialogs.SettingsForm.PersistChanges(_config, values, out presult, out perror))
@@ -2131,13 +2102,6 @@ namespace AgingTestSystem.Views
             }
             foreach (string k in presult.SavedKeys) SavedKeys.Add(k);
             _dirty = false;
-            // 套用预置 = 把这套模板变成"我的当前方案"：**全量落自定义槽**。
-            // 【为什么】旧口径套用预置不碰槽 → 套完点【套用自定义】拿回的是老值，
-            // 跟屏幕上显示的完全两套，用户只会懵（"我明明套了 A 怎么套自定义是另一套"）。
-            // 落槽后语义统一：自定义槽永远是"当前这套"，预置是一键把出厂模板变成当前方案。
-            // 落的是**套用后的完整生效配置**（预置管辖的全量已换新，自由文本保留现状
-            // —— 预置本来就没定义自由文本的值，覆盖不了）。
-            SaveCurrentConfigToCustomSlot();
             // 方案行先行：下拉回显"自定义"（套用后生效的就是自定义那一份，
             // 视图必须回到可改的那套）＋预览同步到新真实，
             // 再重建右栏回显新值（右栏看有效配置，顺序反了会按旧预览建）。
@@ -2148,9 +2112,80 @@ namespace AgingTestSystem.Views
             return true;
         }
 
+        /// <summary>逐项 ValidateValue 收集不合法项（导入与预置套用共用口径；空列表=全合法）。</summary>
+        private static List<string> FindInvalidPolicyValues(Dictionary<string, string> values)
+        {
+            var invalid = new List<string>();
+            if (values == null) return invalid;
+            foreach (var kv in values)
+            {
+                string error;
+                if (!Dialogs.SettingsForm.ValidateValue(kv.Key, kv.Value, out error))
+                {
+                    invalid.Add("【" + kv.Key + "】 " + kv.Value + "  →  " + error);
+                }
+            }
+            return invalid;
+        }
+
+        /// <summary>
+        /// 应用已解析的导入内容（无弹框核心动作；选文件/确认框/结果提示在 <see cref="ImportPolicy"/>）：
+        /// 逐项校验 → 统一 PersistChanges（写 Policy.json ＋ 全量同步自定义槽 ＋ 热回写）
+        /// → 作废预置临时修改并回到自定义视图 → 刷新下拉/预览/右栏。
+        /// 【为什么成功后必须清预置临时修改】导入要让文件配置成为当前自定义并生效；
+        /// 若保留旧的预置暂存修改，关窗时还会弹"预置修改未生效，是否套用同步"，
+        /// 点【是】会用旧预置覆盖刚导入的配置（误覆盖）。清空后关窗不再弹也不覆盖。
+        /// 【失败不动任何东西】校验或保存被拦返回 false（error 给原因），
+        /// 不落盘、不改内存、不清预置暂存修改，用户可修正文件后重试。
+        /// </summary>
+        private bool ApplyImportedPolicy(Dictionary<string, string> values, out string error)
+        {
+            error = null;
+            if (!_canEdit || _config == null)
+            {
+                error = "当前窗口不可编辑，无法导入。";
+                return false;
+            }
+            if (values == null || values.Count == 0)
+            {
+                error = "导入内容为空，没有可用的策略项。";
+                return false;
+            }
+            List<string> invalid = FindInvalidPolicyValues(values);
+            if (invalid.Count > 0)
+            {
+                error = "文件里有不合法的策略值，导入已停止：\r\n\r\n"
+                    + string.Join("\r\n", invalid.ToArray());
+                return false;
+            }
+            // 同一条保存路：组合校验＋分流写文件＋全量同步自定义槽＋热回写全在里面。
+            // 槽按完整生效配置存（不是只存导入文件里的项），否则导出【自定义】会缺项。
+            Dialogs.SettingsForm.PersistResult presult;
+            string perror;
+            if (!Dialogs.SettingsForm.PersistChanges(_config,
+                new Dictionary<string, string>(values, StringComparer.Ordinal),
+                out presult, out perror))
+            {
+                error = perror;
+                return false;
+            }
+            foreach (string k in presult.SavedKeys) SavedKeys.Add(k);
+            // 导入即替换自定义：旧的预置暂存修改作废（否则关窗会拿旧预置盖掉导入值）
+            ClearPresetTempEdits();
+            _dirty = false;
+            // 先预置行（下拉回自定义＋预览同步到新真实），再重建右栏
+            // （右栏看有效配置，顺序反了会按旧预览建）。
+            RefreshPresetRow();
+            RebuildPreviewFromReal();
+            RebuildEditors();
+            if (_canvas != null) _canvas.RefreshCounts();
+            return true;
+        }
+
         /// <summary>
         /// 导入工艺策略（只进自定义槽：脏先问存 → 选文件 → 解析过滤 → 逐项校验 →
-        /// SunnyUI 确认框明示"只进自定义" → PersistChanges 同一条保存路 → 写槽 → 刷新）。
+        /// SunnyUI 确认框明示"只进自定义" → <see cref="ApplyImportedPolicy"/>（统一保存路
+        /// ＋作废预置暂存）→ 成功提示）。
         /// 【为什么只进自定义】A/B/C/D 是代码写死的预置，没有"覆盖预置"这个概念；
         /// 跨工控机搬配置的落点永远是自定义槽，预置在任何机器上都同一套。
         /// </summary>
@@ -2188,16 +2223,8 @@ namespace AgingTestSystem.Views
                 MessageBox.Show(this, readError, "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            // 逐项校验（文件是手传过来的，脏值在这里拦，不带病写入）
-            var invalid = new List<string>();
-            foreach (var kv in values)
-            {
-                string error;
-                if (!Dialogs.SettingsForm.ValidateValue(kv.Key, kv.Value, out error))
-                {
-                    invalid.Add("【" + kv.Key + "】 " + kv.Value + "  →  " + error);
-                }
-            }
+            // 逐项校验（文件是手传过来的，脏值在这里拦，确认前就停，不带病写入）
+            List<string> invalid = FindInvalidPolicyValues(values);
             if (invalid.Count > 0)
             {
                 MessageBox.Show(this, "文件里有不合法的策略值，导入已停止：\r\n\r\n" +
@@ -2205,44 +2232,34 @@ namespace AgingTestSystem.Views
                     "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            // SunnyUI 确认框：明示落点是自定义槽（防误以为覆盖了预置）
+            // SunnyUI 确认框：明示落点是自定义槽（防误以为覆盖了预置）；
+            // 有预置暂存修改时一并说明导入会丢弃（不让用户以为关窗还会弹套用同步）。
+            string confirmText = "从文件导入工艺策略（共 " + values.Count + " 项）？\r\n\r\n文件：" + path
+                + "\r\n\r\n配置将导入到【自定义】并即时生效，"
+                + "A/B/C/D 预置不受影响。";
+            if (HasPendingPresetEdits())
+            {
+                PolicyPresets.PolicyPresetDef tempDef = PolicyPresets.Find(_presetTempBaseId);
+                string tempTitle = tempDef != null ? tempDef.Title : "预置策略";
+                confirmText += "\r\n\r\n当前【" + tempTitle + "】暂存未生效的修改（"
+                    + _presetTempEdits.Count + " 项）将在导入后丢弃。";
+            }
             bool ok;
             try
             {
                 ok = Sunny.UI.UIMessageBox.Show(
-                    "从文件导入工艺策略（共 " + values.Count + " 项）？\r\n\r\n文件：" + path
-                    + "\r\n\r\n配置将导入到【自定义】并即时生效，"
-                    + "A/B/C/D 预置不受影响。",
+                    confirmText,
                     "导入到自定义？", Sunny.UI.UIStyle.Blue,
                     Sunny.UI.UIMessageBoxButtons.OKCancel, false, 0);
             }
             catch { ok = false; }   // 弹框失败按"不导入"处理，绝不带病写入
             if (!ok) return;
-            // 同一条保存路：组合校验＋分流写文件＋热回写全在里面
-            Dialogs.SettingsForm.PersistResult presult;
-            string perror;
-            if (!Dialogs.SettingsForm.PersistChanges(_config,
-                new Dictionary<string, string>(values, StringComparer.Ordinal),
-                out presult, out perror))
+            string importError;
+            if (!ApplyImportedPolicy(values, out importError))
             {
-                MessageBox.Show(this, perror, "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, importError, "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            foreach (string k in presult.SavedKeys) SavedKeys.Add(k);
-            try { ProjectPolicyStore.SaveCustom(values); }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this, "配置已生效，但自定义槽保存失败"
-                    + "（下次打开自定义可能不是这次的内容）：" + ex.Message,
-                    "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
-            _dirty = false;
-            // 先预置行（下拉重探测＋预览同步到新真实），再重建右栏
-            // （右栏看有效配置，顺序反了会按旧预览建）。
-            RefreshPresetRow();
-            RebuildPreviewFromReal();
-            RebuildEditors();
-            if (_canvas != null) _canvas.RefreshCounts();
             string msg = "已导入到【自定义】并即时生效（共 " + values.Count + " 项）。";
             UpdateStatus(msg);
             MessageBox.Show(this, msg, "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);

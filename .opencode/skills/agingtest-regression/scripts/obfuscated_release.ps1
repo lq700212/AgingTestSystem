@@ -34,7 +34,7 @@
 #
 #  Usage：
 #    powershell -ExecutionPolicy Bypass -File <skill>\scripts\obfuscated_release.ps1 `
-#        [-ReleaseLabel "2.0.7"] [-KeyFile <integrity-signing.key 路径>] [-AllowDirty] [-DebugPackage]
+#        [-ReleaseLabel "2.0.8"] [-KeyFile <integrity-signing.key 路径>] [-AllowDirty] [-DebugPackage]
 #        [-ObfuscarExe <Obfuscar.Console.exe>] [-ConfuserExe <Confuser.CLI.exe>]
 #    -KeyFile 缺省取环境变量 KX_SIGN_KEY_FILE，其次 tools\IntegrityKey\integrity-signing.key
 #    （仓库内该路径已 gitignore；私钥只在厂商电脑，绝不入库/进包）。

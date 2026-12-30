@@ -334,13 +334,13 @@
   自由文本取种子现状）＋旧槽缺 key 按 A 回填（2.0.0：`EnsureCustomInitialized` 只补缺的
   A 管辖项、已有的不动，缺省真正等于 A；项目未上线，不兼容缺 key 旧槽——旧槽缺新开关
   套用后生效值回机器缺省，"看着和A一样实际报警开"就是这么来的），
-  **保存即存自定义槽**（2.0.1 修订，旧口径"探测非 A/B/C/D 才存槽"已废）：
-  在**自定义视图**下【保存节点】后**一律**全量同步槽
-  （`ProcessPolicyForm.SaveCurrentConfigToCustomSlot`，与下拉停在哪一项无关）。
-  存槽抽成独立方法是为了回归能单独验它（`SaveCurrentNode` 结尾弹模态框，
-  用例里不能裸调 —— 等人的用例就是坏用例）；
+  **自定义槽＝当前生效策略的全量快照，同步收进统一保存入口 `SettingsForm.PersistChanges`**
+  （2.4.1 修订：策略键有变更时写 `Policy.json` 后随即全量写槽＝`ToPolicyDict(config)`＋本次变更；
+  只改机器键不动槽。旧独立方法 `ProcessPolicyForm.SaveCurrentConfigToCustomSlot` 已删——
+  它只被策略窗调用，系统设置改策略走 `PersistChanges` 不写槽，导出【自定义】拿到旧值）。
+  系统设置/策略窗保存节点/套用预置/导入共用这一条路，槽永远等于生效配置，不许再另开写槽口；
   **在预置视图下【保存节点】只暂存**（`_presetTempEdits` 内存），**不落盘、不动生效配置**；
-  落盘只发生在"套用到自定义"或关窗确认同步时（那时一并落槽）。
+  落盘只发生在"套用到自定义"或关窗确认同步时（那时走 `PersistChanges` 一并全量同步槽）。
    **【方案区模型（2.0.1 改了两轮，动手前先读这段）】**
    一句话：**下拉＝"我现在看的是哪套"，预置＝"可临时改的模板"，套用＝"复制到自定义"**。
    - 下拉**顺序：自定义第一**（唯一生效的那套，默认选中），后面 A/B/C/D。
@@ -373,7 +373,7 @@
      **不做对账腔文案**——"像哪套预置"挪进**悬停提示**（`PolicyPresets.BuildCustomTip`），
      场景全文也只在悬停里。
    - **套用预置 = 全部覆盖替换**：套用成功后**全量落自定义槽**
-     （`ApplyPresetValues` 末尾调 `SaveCurrentConfigToCustomSlot`），落的是**套用后的
+     （`ApplyPresetValues` 走 `PersistChanges`，策略变更即全量同步槽），落的是**套用后的
      完整生效配置**。统一后语义只有一个：**自定义槽永远是"当前这套"**。
      代价是**用户的自定义方案会被覆盖且不可撤销** → 套用确认框里**必须显式写明**
      "套用后这套配置成为您的自定义策略并立即生效（自定义现有内容将被覆盖）"
@@ -388,7 +388,12 @@
   脏 key 过滤与 `ApplyOverlay` 同口径）；导入导出文件装全部 PolicyKeys
   （`BuildExportValues`：A/B/C/D＝预置叠加当前自由文本，自定义＝槽快照；
   `ReadImportFile` 只解析过滤，校验走 `ValidateValue`＋`PersistChanges` 同一条路）；
-  导入一律进自定义槽（SunnyUI 确认框明示，A/B/C/D 覆盖不了），导出源用小弹窗选。
+  导入一律进自定义槽（SunnyUI 确认框明示，A/B/C/D 覆盖不了；有预置暂存修改时确认框
+  顺带说明导入后丢弃），导出源用小弹窗选。
+  **导入落地核心是无弹框 `ApplyImportedPolicy`**（选文件/确认框/成功提示在 `ImportPolicy`）：
+  校验→`PersistChanges`（落盘＋全量槽＋热回写）→ `ClearPresetTempEdits()` ＋ `_dirty=false`
+  →回自定义视图重建右栏。**成功后必须清预置临时修改**（否则关窗弹"预置修改未生效，是否
+  套用并同步"，点【是】会用旧预置覆盖刚导入的配置）；失败不动任何东西（保留暂存修改）。
 - **判定类分支先写 AgingSequencer 纯函数（V1.67 收紧）**：策略执行侧一律先加纯函数
   （`BuildStartBlockText`/`MapAlarmResult`/`ComputeResumeDurationSeconds`/
   `ValidatePolicyCombination`）并同步用例，`DeviceManager` 只做"调用决策 + IO + 日志"。
@@ -752,7 +757,7 @@
 | `AgingTestSystem/Services/ThemeManager.cs` | 深色/浅色主题服务（V1.60；AppTheme 配置 + 双向映射表着色；新窗体打开前 ApplyTo） |
 | `AgingTestSystem/Dialogs/SettingsForm.cs` | 系统设置（配置项编辑、校验、保存） |
 | `AgingTestSystem/Services/SoftwareActivation.cs` + `Dialogs/SoftActivation.cs` | 软件授权（2.2.0 起 Kaleidoscope 授权核接线层；细化约定见下方"软件授权铁律"） |
-| `ThirdParty/kaleidoscope/` | 授权/通用库子模块（git submodule；**V2.11.8**：产品表已登记 `AgingTestSystem`；含 `Kaleidoscope.Core` / `Kaleidoscope.Security`、托管 `IntegrityGuard` 独立验签 / `IntegrityProbe` / 放行票据（主判定令牌化）/ PLC 协议语义层下沉 / 库内 native 核源码 `native/KxSecurityNative/` 与混淆加固工具链 `Tools/`；库侧改动规矩见下方铁律） |
+| `ThirdParty/kaleidoscope/` | 授权/通用库子模块（git submodule；**V2.11.9**：产品表已登记 `AgingTestSystem`；含 `Kaleidoscope.Core` / `Kaleidoscope.Security`、托管 `IntegrityGuard` 独立验签 / `IntegrityProbe` / 放行票据（主判定令牌化）/ PLC 协议语义层下沉 / 库内 native 核源码 `native/KxSecurityNative/` 与混淆加固工具链 `Tools/`；库侧改动规矩见下方铁律） |
 | `AgingTestSystem/obfuscar.xml` + `ThirdParty/kaleidoscope/Tools/` | 发布混淆配置（`%IN_PATH%` 等 4 占位符、3 模块全量改名 + Skip 规则）＋库统一工具链（`obfuscate-host.ps1` Obfuscar 2.2.50 / `confuse-host.ps1` ConfuserEx 1.6.0 第二层 / `harden-release.ps1` ReleaseGuard + 签名 `integrity.dat` / `make-integrity.ps1` / `build-native.ps1` / `IntegritySigner` 密钥生成；宿主不再维护 `native/` 与 `scripts/build-native.ps1`） |
 | `Directory.Build.props` + `tools/IntegrityKey/` | 完整性校验按项目隔离（库 V2.11.7 注入点）：`KxIntegrityHeader=AGINGTESTSYSTEM-INTEGRITY-V1` + `KxIntegrityPubKeyB64` 读 `tools\IntegrityKey\integrity-pubkey.txt`（公钥入库）；私钥 `integrity-signing.key`（DPAPI、gitignore）与激活码私钥分离；生成/换钥步骤见 `tools/IntegrityKey/README.md` |
 | `AgingTestSystem/Controls/DataGridViewNumericUpDownCell.cs` | 数字/下拉单元格控件 |
@@ -763,7 +768,7 @@
 ## 软件授权铁律（2.2.0 重写：Kaleidoscope 授权核 + 原生 KxSecurityNative.dll；涉及授权的改动必读）
 
 - **授权判定全部走子模块，宿主不许重写**：授权核心是 git submodule `ThirdParty/kaleidoscope`
-  （V2.11.8：`Kaleidoscope.Security` 为 P/Invoke 薄封装，验签/指纹/挑战/防回拨水位/完整性自校验/
+  （V2.11.9：`Kaleidoscope.Security` 为 P/Invoke 薄封装，验签/指纹/挑战/防回拨水位/完整性自校验/
   放行票据全在 x64 原生库 `KxSecurityNative.dll`，源码 `ThirdParty/kaleidoscope/native/KxSecurityNative/`；
   V2.11.5 起托管侧另有 `IntegrityGuard` 独立验签 `integrity.dat` 签名+全文件哈希+VERSION，V2.11.8 起
   `IsProductionAllowed` 走 native 签发+回传核销的两步放行票据（`TryIssueGrant`/`VerifyGrant`））。
@@ -778,7 +783,7 @@
   （`Test-Integrity` 原拿字符索引当字节数，中文 exe 名必验签失败；已改 `$utf8.GetBytes($unsignedText)`）、
   `Kaleidoscope/Security/IntegrityGuard.cs` 的同类修复（V2.11.8 托管 `VerifyCore` 把字符索引 `unsignedEnd`
   当字节数 `Buffer.BlockCopy`，中文 exe 名宿主必报"完整性清单签名校验失败"；已改
-  `Encoding.UTF8.GetBytes(content.Substring(0, unsignedEnd))`，库 `CHANGELOG.md` 已记"未发布修复"）。
+  `Encoding.UTF8.GetBytes(content.Substring(0, unsignedEnd))`，库 `CHANGELOG.md` 已记入 V2.11.9）。
   库侧改动需在子模块内提交并更新主仓库 submodule 指针；其它库文件不碰。
 - **native 源码与构建统一走库（宿主不再保留副本）**：库 V2.11.0 起原生核源码
   `ThirdParty/kaleidoscope/native/KxSecurityNative/`（含去明文常量与 `KX_RELEASE_GUARD`）与
@@ -960,7 +965,7 @@
 
 ## 部署诊断与混淆加固约定（V2.11.x 库统一加固链融合后）
 
-- **发布包默认两层混淆 + 加固（`release/<版本>-obf/`，kaleidoscope V2.11.8 链）**：发版只走一键脚本
+- **发布包默认两层混淆 + 加固（`release/<版本>-obf/`，kaleidoscope V2.11.9 链）**：发版只走一键脚本
   `.opencode/skills/agingtest-regression/scripts/obfuscated_release.ps1 -KeyFile <完整性签名私钥>`
   （缺省 `tools\IntegrityKey\integrity-signing.key`（DPAPI、gitignore）或环境变量 `KX_SIGN_KEY_FILE`；
   与激活码私钥分离；私钥绝不入库/进包/进归档），前置强校验 `BuildWatermark.ReleaseLabel` 与

@@ -3,6 +3,108 @@
 > 精简版改动历史（最新在前）。只保留有维护价值的功能/修复要点；细微 UI 调整不重复记录。
 > 详细上下文可查 git 历史。协议/寄存器类改动同时已同步到 [`docs/通讯接入.md`](docs/通讯接入.md).
 
+## 2.4.3 — 发版定版 2.0.8：kaleidoscope V2.11.9 升级接入 + 2.4.1/2.4.2 随版发布（2026-12-30）
+
+> 背景：本轮发版版本号从 2.0.7 升级到 2.0.8（`BuildWatermark.ReleaseLabel` /
+> `AssemblyFileVersion`），子模块 kaleidoscope 也把 V2.11.8 之后堆积的 5 条改动定版为
+> V2.11.9 一并接入；2.4.1/2.4.2 的功能修复随本版本发布。
+
+### 改动范围
+
+- **主程序版本号 2.0.7 → 2.0.8**：`Services/BuildWatermark.cs` `ReleaseLabel = "2.0.8"`、
+  `Properties/AssemblyInfo.cs` `AssemblyFileVersion("2.0.8.0")`（前三段与 ReleaseLabel 一致；
+  发布链 `-RequireIntegrityVersion` 强制 `integrity.dat` 带 `VERSION 2.0.8` 并与 exe FileVersion 比对）。
+- **kaleidoscope 子模块 V2.11.8 → V2.11.9**（子模块定版提交 `6a7180d`，`ThirdParty/kaleidoscope/CHANGELOG.md`
+  顶部新增 V2.11.9 条目）：把 V2.11.8 之后 5 条改动一并定版——IntegrityGuard 托管验签中文文件名修复、
+  LicenseIssuer 私钥状态与路径拆两行、KxThemeRevealTransition 主题切换圆形揭示过渡（Kaleidoscope.UI
+  2.11.6）、KxCameraDiscovery 三品牌并行枚举提速、confuse-host.ps1 `-RemoveProtections` 去水印。
+- **2.4.1/2.4.2 改动随本版本发布**（详见下方两节）：工艺策略导出/导入修复（自定义槽全量同步 +
+  导入后清预置暂存）、授权签发工具私钥状态路径拆行。
+- 文档同步：`AGENTS.md` 子模块当前版本引用（V2.11.9）、`README.md` 完整性清单 `VERSION 2.0.8` 示例、
+  `agingtest-regression/SKILL.md` 与 `obfuscated_release.ps1` 用法示例版本号。
+
+### 验证
+
+- `build_and_test.ps1` 全量：Debug 构建 PASS ＋ 真机冒烟 PASS ＋ 48 模块
+  **2704 断言 PASS / FAIL=0**（含 DeployDiagV188_9 水印版本断言按新 `ReleaseLabel` 通过）。
+- 发版链 `obfuscated_release.ps1 -KeyFile tools\IntegrityKey\integrity-signing.key` 产
+  `release/2.0.8-obf/`（VERSION 2.0.8 / 产物验收 / 真机+Mock 冒烟见发版记录）。
+
+## 2.4.2 — 授权签发工具私钥状态路径被截断修复（2026-12-30）
+
+> 背景：`tools/LicenseIssuer/LicenseIssuer.exe` 底部只剩"私钥状态：可用（DPAPI 保护） ——"，
+> 后面本该显示的私钥路径整段消失（视觉上像一条横线）。
+
+### 改动范围
+
+- **`ThirdParty/kaleidoscope/Tools/LicenseIssuer/IssuerForm.cs`**（子模块）：底部状态区由一行的
+  "状态 + 路径"拆成两行——`_lblKeyStatus` 只显示状态，新增 `_lblKeyPath` 独占整行显示
+  "路径：<完整路径>"；两行都设 `AutoEllipsis = true` 强制单行省略（超宽只省略尾部，不再自动
+  换行丢字），路径行挂 `ToolTip` 悬停看全文；窗体 `ClientSize` 640×560 → 640×580，分隔线以下
+  按钮行/消息行同步下移 24px，头部 ASCII 布局图同步更新。
+- 重新编译子模块 Release 产物并复制 `bin\Release\LicenseIssuer.exe` 回 `tools/LicenseIssuer/`。
+- 子模块 `CHANGELOG.md` 顶部补"未发布（2026-12-30）LicenseIssuer 私钥状态与路径拆两行"条目。
+
+### 为什么
+
+- 原文本把状态文案和路径拼成一条放进 592px 宽的 Label，实测整串约 603px 已越界；Label
+  （非 AutoSize）超宽会按空格断行，而路径不含空格被整体挤到第二行，Label 只有 20px 高只显示
+  第一行 → 路径整段被裁掉。拆行后路径独占 592px（实际约 390px）留足余量，路径再长也有
+  省略号 + 悬停全文兜底。
+
+### 验证
+
+- 子模块 `LicenseIssuer.csproj` Release 构建 0 error；实机启动 `tools/LicenseIssuer/LicenseIssuer.exe`
+  截图复核：DPAPI 保护态显示"私钥状态：可用（DPAPI 保护）"＋完整路径行；临时无密钥目录启动
+  显示"私钥状态：缺失"（橙）＋完整路径行。主程序代码未改动。
+
+## 2.4.1 — 工艺策略导出/导入修复：自定义槽统一全量同步 + 导入后清预置暂存（2026-12-30）
+
+> 背景：现场复查工艺策略导出/导入发现两个真实问题——① 系统设置里改过策略项后导出【自定义】拿到旧值
+> （导出读 `CustomPolicy.json` 槽，而 `SettingsForm.PersistChanges` 只写 `Policy.json`，槽停在旧快照）；
+> ② 预置 A/B/C/D 视图有临时修改（`_presetTempEdits`）时直接导入，导入后关窗弹"预置修改未生效，
+> 是否套用并同步到自定义？"，点【是】会用旧预置覆盖刚导入的配置。
+
+### 改动范围
+
+- **自定义槽同步收进统一保存入口**（`Dialogs/SettingsForm.cs` `PersistChanges`）：策略键有变更时
+  `ProjectPolicyStore.Save(policyChanges)` 后立即构造全量快照（`ToPolicyDict(config)`＋本次变更覆盖）
+  并 `ProjectPolicyStore.SaveCustom(snapshot)`；只改机器键（`policyChanges.Count == 0`）不动槽。
+  槽永远等于"当前生效配置"的全量快照，系统设置 / 策略窗保存节点 / 套用预置 / 导入共用这一条路。
+- **删除旧独立存槽方法** `ProcessPolicyForm.SaveCurrentConfigToCustomSlot` 及全部调用点，消除两套
+  写槽口；`Views/ProcessPolicyForm.cs` 抽出共用校验 `FindInvalidPolicyValues`
+  （`ApplyPresetValues` 与 `ApplyImportedPolicy` 共用）。
+- **导入落地核心无弹框化**：新增 `ProcessPolicyForm.ApplyImportedPolicy(values, out error)`——
+  校验 → `PersistChanges`（落盘＋全量槽＋热回写）→ `ClearPresetTempEdits()` ＋ `_dirty=false`
+  → 回自定义视图重建预览与右栏。**成功后必须清预置临时修改**（否则关窗弹旧预览同步、点【是】
+  会用旧预置盖掉刚导入的配置）；失败不动任何东西（保留暂存修改与现有配置）。
+  导入不再单独 `SaveCustom(values)`（顺带修掉导入文件缺 key 时槽只存部分项的问题）。
+- **导入确认框补充说明**：有暂存修改（`HasPendingPresetEdits()`）时追加一行"当前预置暂存修改（N 项）
+  将在导入后丢弃"，让用户知情后再确认。
+- 文档与注释同步：`Services/PolicyPresets.cs` 类头注释（槽由 `PersistChanges` 全量同步）、
+  `AGENTS.md`、`agingtest-regression/SKILL.md`。
+
+### 优化点
+
+- 自定义槽从"策略窗单独维护的第二份状态"变成"统一保存路的自动快照"，不再存在槽落后于生效配置的窗口。
+- 导入落地拆成可单测的无弹框核心（`ApplyImportedPolicy`），失败语义（校验不过不动任何状态）可回归断言。
+- 共用校验 `FindInvalidPolicyValues` 消除套用预置与导入两处校验漂移风险。
+
+### 为什么
+
+- 导出读槽、系统设置改配置不写槽 → 两套事实源，导出/导入来回一次就把系统设置里的改动丢掉。
+  根因是"自定义槽＝当前生效配置"这条不变量没有收口在统一保存路上。
+- 预置暂存修改代表"用户想套用旧预置模板"的意图，但导入是新的显式动作；旧实现导入后仍留着
+  暂存，关窗的预置同步提示会把它变成一次静默覆盖。
+
+### 验证
+
+- `build_and_test.ps1 -Affected`（用例变更回落全量）：构建 PASS ＋ 真机冒烟 PASS ＋
+  48 模块 **2704 断言 PASS / FAIL=0**（新增 12 条：系统设置保存策略同步全量槽且导出【自定义】是新值 /
+  A 整包同步槽含开关+数值 / 只改机器键不动槽 / 旧独立存槽方法已删反向锁 /
+  统一保存路保存策略后槽=全量生效配置 / 导入后清预置暂存＋回自定义＋槽=全量生效配置＋旧暂存不覆盖 /
+  导入脏值被拦且暂存保留）。
+
 ## 2.4.0 — kaleidoscope V2.11.8 升级适配 + 混淆加固链第二层（ConfuserEx）+ 完整性按项目隔离（2026-12-26）
 
 > 背景：库 kaleidoscope 从 V2.11.3 升到最新 V2.11.8（V2.11.4 协议核心下沉/令牌消费/反调试加固、

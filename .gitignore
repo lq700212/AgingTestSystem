@@ -59,6 +59,8 @@ release/
 # ===== 签发私钥（integrity.dat / 激活码共用 ECDSA P-256 信任根，绝不入库） =====
 tools/LicenseIssuer/LicenseSignKey.dat
 tools/LicenseIssuer/LicenseSignKey.dat.tmp
+# 签发工具本体是编译产物（放本地 tools/LicenseIssuer/ 直接用，不入库；README 入库）
+tools/LicenseIssuer/LicenseIssuer.exe
 *.plainkey
 # IntegrityKey 私钥（本项目专属 integrity.dat 签名私钥，绝不入库；公钥/README 入库）
 tools/IntegrityKey/*.key

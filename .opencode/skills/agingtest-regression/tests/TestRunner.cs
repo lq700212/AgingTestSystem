@@ -4892,6 +4892,9 @@ namespace AgingTestSystem.Tests
                 string policyPath = ProjectPolicyStore.PolicyFilePath;
                 bool hadPolicy = File.Exists(policyPath);
                 string policyBackup = hadPolicy ? File.ReadAllText(policyPath) : null;
+                string customPath = ProjectPolicyStore.CustomFilePath;
+                bool hadCustom = File.Exists(customPath);
+                string customBackup = hadCustom ? File.ReadAllText(customPath) : null;
                 string exeConfig = AppDomain.CurrentDomain.BaseDirectory + "TestRunner.exe.config";
                 // 注：exe.config 可能不存在（首次运行），备份判空处理
                 bool hadExeCfg = File.Exists(exeConfig);
@@ -4931,6 +4934,18 @@ namespace AgingTestSystem.Tests
                         File.Exists(policyPath)
                         && File.ReadAllText(policyPath).Contains("Block"));
 
+                    // 3a) 同一保存路同步自定义槽：槽=全量生效配置（不是只存本次改的项），
+                    //     导出【自定义】必须拿到新值（现场 bug：系统设置改策略后导出还是旧槽值）
+                    var slot3 = ProjectPolicyStore.LoadCustom();
+                    Check("策略保存同步自定义槽（全量=当前生效配置）",
+                        File.Exists(customPath) && slot3 != null
+                        && slot3.Count == ProjectPolicyStore.PolicyKeys.Count
+                        && slot3["ZeroDurationPolicy"] == "Block");
+                    Dictionary<string, string> expCustom3 =
+                        PolicyPresets.BuildExportValues("Custom", c3, slot3);
+                    Check("系统设置改策略后导出【自定义】是新值",
+                        expCustom3 != null && expCustom3["ZeroDurationPolicy"] == "Block");
+
                     // 3b) 数字策略键同样分流 Policy.json（真空超时跟项目走）+ 内存热回写
                     var c3b = new DeviceConfig();
                     SettingsForm.PersistResult r3b;
@@ -4962,8 +4977,15 @@ namespace AgingTestSystem.Tests
                         File.Exists(policyPath)
                         && File.ReadAllText(policyPath).Contains("VacuumConfirmTimeoutMs")
                         && File.ReadAllText(policyPath).Contains("KeepRunning"));
+                    var slotA = ProjectPolicyStore.LoadCustom();
+                    Check("A整包同步自定义槽（开关+数值全落）",
+                        slotA != null && slotA.Count == ProjectPolicyStore.PolicyKeys.Count
+                        && slotA["AgingPressureLossPolicy"] == "KeepRunning"
+                        && slotA["VacuumConfirmTimeoutMs"] == "0");
 
                     // 4) 机器键写 exe.config + 内存热回写
+                    string slotBeforeMachine = File.Exists(customPath)
+                        ? File.ReadAllText(customPath) : null;
                     var c4 = new DeviceConfig();
                     SettingsForm.PersistResult r4;
                     string e4;
@@ -4974,6 +4996,9 @@ namespace AgingTestSystem.Tests
                     Check("机器键内存热回写", c4.CollectInterval == 2000);
                     Check("机器键落盘exe.config",
                         File.Exists(exeConfig) && File.ReadAllText(exeConfig).Contains("CollectInterval"));
+                    Check("只改机器键不动自定义槽",
+                        slotBeforeMachine != null && File.Exists(customPath)
+                        && File.ReadAllText(customPath) == slotBeforeMachine);
 
                     // 5) 空改动直接成功（无文件写入也无报错）
                     var c5 = new DeviceConfig();
@@ -4998,6 +5023,8 @@ namespace AgingTestSystem.Tests
                     {
                         if (hadPolicy) File.WriteAllText(policyPath, policyBackup);
                         else if (File.Exists(policyPath)) File.Delete(policyPath);
+                        if (hadCustom) File.WriteAllText(customPath, customBackup);
+                        else if (File.Exists(customPath)) File.Delete(customPath);
                         if (hadExeCfg) File.WriteAllText(exeConfig, exeBackup);
                         else if (File.Exists(exeConfig)) File.Delete(exeConfig);
                         System.Configuration.ConfigurationManager.RefreshSection("appSettings");
@@ -8673,35 +8700,63 @@ namespace AgingTestSystem.Tests
                 Check("关窗后悬停提示已释放（不进终结器）", tipGone);
             }
             finally { try { if (full != null) full.Dispose(); } catch { } }
-            // —— 保存即存自定义槽（V2.0.1 用户口径：预置是只读模板，改动一律落自定义）——
-            // 旧逻辑"停在 A/B/C/D 时不存槽"会让人以为改动丢了（套用自定义还是老值）。
-            // 存槽是保存动作的固定尾巴，单独抽成可测方法（SaveCurrentNode 结尾弹模态框，
-            // 用例里不能裸调 —— 等人的用例就是坏用例）。
+            // —— 自定义槽同步收进统一保存路 SettingsForm.PersistChanges ——
+            // 旧实现靠 ProcessPolicyForm.SaveCurrentConfigToCustomSlot 单独写槽：系统设置
+            // 改策略项走 PersistChanges 不写槽 → 导出【自定义】拿到旧值；现统一由
+            // PersistChanges 在策略变更后全量同步槽，旧独立方法已删除（反向锁）。
             ProcessPolicyForm slotForm = null;
+            string slotCustomPath = ProjectPolicyStore.CustomFilePath;
+            bool slotHadCustom = File.Exists(slotCustomPath);
+            string slotCustomBackup = slotHadCustom ? File.ReadAllText(slotCustomPath) : null;
+            string slotPolicyPath = ProjectPolicyStore.PolicyFilePath;
+            bool slotHadPolicy = File.Exists(slotPolicyPath);
+            string slotPolicyBackup = slotHadPolicy ? File.ReadAllText(slotPolicyPath) : null;
             try
             {
+                try { if (File.Exists(slotCustomPath)) File.Delete(slotCustomPath); }
+                catch { }
                 var cfgSlot = new DeviceConfig();
                 PolicyPresets.ApplyToConfig(cfgSlot, "B");
                 slotForm = new ProcessPolicyForm(cfgSlot, null, true);
                 var tSlot = typeof(ProcessPolicyForm);
-                var slotMethod = tSlot.GetMethod("SaveCurrentConfigToCustomSlot",
-                    BindingFlags.NonPublic | BindingFlags.Instance);
-                Check("存自定义槽是独立可测动作（保存即存槽）", slotMethod != null);
-                bool slotOk = false;
-                if (slotMethod != null)
+                Check("旧独立存槽方法已删（槽同步只在统一保存路）",
+                    tSlot.GetMethod("SaveCurrentConfigToCustomSlot",
+                        BindingFlags.NonPublic | BindingFlags.Instance) == null);
+                // 走统一保存路保存一项策略：槽必须全量同步成当前生效配置（不止本次改的项）
+                SettingsForm.PersistResult slotResult;
+                string slotError;
+                bool slotSaved = SettingsForm.PersistChanges(cfgSlot,
+                    new Dictionary<string, string> { { "ZeroDurationPolicy", "Block" } },
+                    out slotResult, out slotError);
+                var slot = ProjectPolicyStore.LoadCustom();
+                bool slotOk = slotSaved && slotError == null && slot != null
+                    && slot.Count == ProjectPolicyStore.PolicyKeys.Count
+                    && slot["ZeroDurationPolicy"] == "Block";
+                if (slotOk)
                 {
-                    slotMethod.Invoke(slotForm, null);
-                    var slot = ProjectPolicyStore.LoadCustom();
-                    // 槽内容必须等于当前配置（预置画面上改的也落这里）
-                    slotOk = slot != null && slot.Count > 0
-                        && slot.ContainsKey("PressureAlarmEnabled")
-                        && string.Equals(slot["PressureAlarmEnabled"],
-                            cfgSlot.PressureAlarmEnabled ? "true" : "false",
-                            StringComparison.OrdinalIgnoreCase);
+                    Dictionary<string, string> expectSlot = ProjectPolicyStore.ToPolicyDict(cfgSlot);
+                    foreach (var kv in expectSlot)
+                    {
+                        string got;
+                        if (!slot.TryGetValue(kv.Key, out got)
+                            || !string.Equals(got, kv.Value, StringComparison.OrdinalIgnoreCase))
+                        { slotOk = false; break; }
+                    }
                 }
-                Check("存自定义槽后槽内容=当前配置（在预置上改的也落自定义）", slotOk);
+                Check("统一保存路保存策略后自定义槽=当前生效配置全量", slotOk);
             }
-            finally { try { if (slotForm != null) slotForm.Dispose(); } catch { } }
+            finally
+            {
+                try { if (slotForm != null) slotForm.Dispose(); } catch { }
+                try
+                {
+                    if (slotHadCustom) File.WriteAllText(slotCustomPath, slotCustomBackup);
+                    else if (File.Exists(slotCustomPath)) File.Delete(slotCustomPath);
+                    if (slotHadPolicy) File.WriteAllText(slotPolicyPath, slotPolicyBackup);
+                    else if (File.Exists(slotPolicyPath)) File.Delete(slotPolicyPath);
+                }
+                catch { }
+            }
             // —— 套用预置 = 全部覆盖替换（2.0.1 用户口径：套用非自定义预置，
             // 相当于把整套配置同步到自定义）——落槽后"套用自定义"与屏幕一致。
             // 2.0.1 追加口径：生效的策略只有"自定义"，套用后下拉仍回显自定义。
@@ -9442,6 +9497,123 @@ namespace AgingTestSystem.Tests
                 {
                     if (xferHad) File.WriteAllText(xferCsPath, xferBackup);
                     else if (File.Exists(xferCsPath)) File.Delete(xferCsPath);
+                }
+                catch { }
+            }
+
+            // —— 导入落地：清预置临时修改 + 统一保存路全量同步槽 ——
+            // 现场 bug：预置视图有暂存修改时导入，导入后关窗弹"预置修改未生效，是否套用并
+            // 同步到自定义？"，点【是】会用旧预置覆盖刚导入的配置；旧实现还把导入文件
+            // 只存进槽（导入文件缺项时槽不完整 → 导出【自定义】缺项）。
+            // ApplyImportedPolicy 是无弹框落地核心（选文件/确认框在 ImportPolicy）。
+            ProcessPolicyForm impForm = null;
+            string impCsPath = ProjectPolicyStore.CustomFilePath;
+            bool impHadCs = File.Exists(impCsPath);
+            string impCsBackup = impHadCs ? File.ReadAllText(impCsPath) : null;
+            string impPolPath = ProjectPolicyStore.PolicyFilePath;
+            bool impHadPol = File.Exists(impPolPath);
+            string impPolBackup = impHadPol ? File.ReadAllText(impPolPath) : null;
+            try
+            {
+                try { if (File.Exists(impCsPath)) File.Delete(impCsPath); } catch { }
+                try { if (File.Exists(impPolPath)) File.Delete(impPolPath); } catch { }
+                var cfgImp = new DeviceConfig();
+                PolicyPresets.ApplyToConfig(cfgImp, "B");
+                impForm = new ProcessPolicyForm(cfgImp, null, true);
+                var tImp = typeof(ProcessPolicyForm);
+                var mTempImp = tImp.GetMethod("ApplyPresetTempEdits",
+                    BindingFlags.NonPublic | BindingFlags.Instance);
+                var mPendImp = tImp.GetMethod("HasPendingPresetEdits",
+                    BindingFlags.NonPublic | BindingFlags.Instance);
+                var mApplyImp = tImp.GetMethod("ApplyImportedPolicy",
+                    BindingFlags.NonPublic | BindingFlags.Instance);
+                var fCboImp = tImp.GetField("_cboPreset",
+                    BindingFlags.NonPublic | BindingFlags.Instance);
+                var fDirtyImp = tImp.GetField("_dirty",
+                    BindingFlags.NonPublic | BindingFlags.Instance);
+                var fTempEdits = tImp.GetField("_presetTempEdits",
+                    BindingFlags.NonPublic | BindingFlags.Instance);
+                var fTempBase = tImp.GetField("_presetTempBaseId",
+                    BindingFlags.NonPublic | BindingFlags.Instance);
+                bool impProbeOk = mTempImp != null && mPendImp != null && mApplyImp != null
+                    && fCboImp != null && fDirtyImp != null
+                    && fTempEdits != null && fTempBase != null;
+                Check("导入落地反射口径有效（防探针失效假绿）", impProbeOk);
+                if (impProbeOk)
+                {
+                    object cboImp = fCboImp.GetValue(impForm);
+                    var propIdxImp = cboImp.GetType().GetProperty("SelectedIndex");
+                    propIdxImp.SetValue(cboImp, 1, null);   // 切到预置 A
+                    bool tempOk = (bool)mTempImp.Invoke(impForm, new object[] {
+                        new Dictionary<string, string> {
+                            { "VacuumConfirmTimeoutMs", "12345" } } });
+                    bool pendBefore = (bool)mPendImp.Invoke(impForm, null);
+                    Check("导入前预置暂存修改挂起（复现旧弹窗条件）",
+                        tempOk && pendBefore && cfgImp.VacuumConfirmTimeoutMs == 15000);
+                    // 导入文件只带 2 项（缺其它 key）：槽必须按全量生效配置存
+                    var importVals = new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        { "ZeroDurationPolicy", "Block" },
+                        { "PressureAlarmEnabled", "false" },
+                    };
+                    object[] impArgs = new object[] { importVals, null };
+                    bool imported = (bool)mApplyImp.Invoke(impForm, impArgs);
+                    string impErr = impArgs[1] as string;
+                    Check("导入成功且无错误", imported && impErr == null);
+                    Check("导入后预置暂存修改已清空（关窗不再弹旧预置同步）",
+                        ((Dictionary<string, string>)fTempEdits.GetValue(impForm)).Count == 0
+                        && fTempBase.GetValue(impForm) == null
+                        && ((bool)fDirtyImp.GetValue(impForm)) == false
+                        && (bool)mPendImp.Invoke(impForm, null) == false);
+                    Check("导入生效=文件值且旧暂存值不覆盖",
+                        cfgImp.ZeroDurationPolicy == ZeroDurationPolicy.Block
+                        && cfgImp.PressureAlarmEnabled == false
+                        && cfgImp.VacuumConfirmTimeoutMs == 15000);
+                    Check("导入后下拉回到自定义",
+                        (int)propIdxImp.GetValue(cboImp, null) == 0);
+                    var slotImp = ProjectPolicyStore.LoadCustom();
+                    Dictionary<string, string> expectImp = ProjectPolicyStore.ToPolicyDict(cfgImp);
+                    bool slotFull = slotImp != null
+                        && slotImp.Count == ProjectPolicyStore.PolicyKeys.Count;
+                    if (slotFull)
+                    {
+                        foreach (var kv in expectImp)
+                        {
+                            string got;
+                            if (!slotImp.TryGetValue(kv.Key, out got)
+                                || !string.Equals(got, kv.Value, StringComparison.OrdinalIgnoreCase))
+                            { slotFull = false; break; }
+                        }
+                    }
+                    Check("导入后自定义槽=全量生效配置（不是只存文件那几项）", slotFull);
+                    // 失败语义：脏值被拦且不动任何东西（保留暂存修改，生效配置不变）
+                    propIdxImp.SetValue(cboImp, 1, null);   // 切回预置 A
+                    mTempImp.Invoke(impForm, new object[] {
+                        new Dictionary<string, string> {
+                            { "VacuumConfirmTimeoutMs", "12345" } } });
+                    var badVals = new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        { "ZeroDurationPolicy", "NotAnEnum" },
+                    };
+                    object[] badArgs = new object[] { badVals, null };
+                    bool badImported = (bool)mApplyImp.Invoke(impForm, badArgs);
+                    string badErr = badArgs[1] as string;
+                    Check("导入脏值被拦且不动暂存修改",
+                        !badImported && badErr != null
+                        && ((Dictionary<string, string>)fTempEdits.GetValue(impForm)).Count == 1
+                        && (bool)mPendImp.Invoke(impForm, null) == true
+                        && cfgImp.ZeroDurationPolicy == ZeroDurationPolicy.Block);
+                }
+            }
+            finally
+            {
+                try { if (impForm != null) impForm.Dispose(); } catch { }
+                try
+                {
+                    if (impHadCs) File.WriteAllText(impCsPath, impCsBackup);
+                    else if (File.Exists(impCsPath)) File.Delete(impCsPath);
+                    if (impHadPol) File.WriteAllText(impPolPath, impPolBackup);
+                    else if (File.Exists(impPolPath)) File.Delete(impPolPath);
                 }
                 catch { }
             }

@@ -2589,8 +2589,11 @@ namespace AgingTestSystem.Dialogs
         /// <summary>
         /// 保存配置统一入口（从 btnSave_Click 抽出，工艺策略窗共用同一条路）：
         /// 组合校验 → MES 就绪校验 → 分流写文件（策略→Policy.json，其余→exe.config，
-        /// 密钥加密落盘）→ 内存热回写。调用方只负责"收集 changes + 弹提示"，
-        /// 落盘语义只有一份，改了这里两边一起变。
+        /// 密钥加密落盘）→ 策略有变更时全量同步自定义槽（CustomPolicy.json）→ 内存热回写。
+        /// 调用方只负责"收集 changes + 弹提示"，落盘语义只有一份，改了这里两边一起变。
+        /// 【为什么槽同步放这里】自定义槽＝当前生效策略的快照；系统设置、策略窗保存节点、
+        /// 套用预置、导入都走本入口，任何一处改了策略项都同步整包槽，槽才会永远等于生效配置
+        /// （否则系统设置改过策略后导出【自定义】拿到的还是旧槽快照）。
         /// </summary>
         /// <param name="config">内存中的设备配置（读现值 + 热回写目标）</param>
         /// <param name="changes">已过 ValidateValue 单项校验的修改（key → 值）</param>
@@ -2682,6 +2685,11 @@ namespace AgingTestSystem.Dialogs
                 try
                 {
                     ProjectPolicyStore.Save(policyChanges);
+                    // 自定义槽＝整包生效配置快照（不止本次改的项）：内存当前值（config）＋本次新值。
+                    // 只在策略有变更时写：只改机器参数（串口/IP 等）不动槽。
+                    Dictionary<string, string> snapshot = ProjectPolicyStore.ToPolicyDict(config);
+                    foreach (var kv in policyChanges) snapshot[kv.Key] = kv.Value;
+                    ProjectPolicyStore.SaveCustom(snapshot);
                 }
                 catch (Exception ex)
                 {
